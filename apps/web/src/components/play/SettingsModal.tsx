@@ -213,9 +213,16 @@ export function SettingsModal({
 
         {/* Toggles */}
         <div className="mt-4 grid gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg)]/50 p-3 text-xs sm:grid-cols-2">
-          <label className="flex cursor-pointer items-center gap-2 text-[var(--text)]">
+          <label
+            className={`flex items-center gap-2 text-[var(--text)] ${
+              draft.resetStacksEachHand
+                ? "cursor-not-allowed opacity-50"
+                : "cursor-pointer"
+            }`}
+          >
             <input
               type="checkbox"
+              disabled={Boolean(draft.resetStacksEachHand)}
               checked={draft.autoRebuy}
               onChange={(e) =>
                 setDraft((prev) => ({ ...prev, autoRebuy: e.target.checked }))
@@ -223,6 +230,20 @@ export function SettingsModal({
               className="accent-[var(--accent)]"
             />
             Auto-rebuy when below 1 BB
+          </label>
+          <label className="flex cursor-pointer items-center gap-2 text-[var(--text)]">
+            <input
+              type="checkbox"
+              checked={Boolean(draft.resetStacksEachHand)}
+              onChange={(e) =>
+                setDraft((prev) => ({
+                  ...prev,
+                  resetStacksEachHand: e.target.checked,
+                }))
+              }
+              className="accent-[var(--accent)]"
+            />
+            Reset stacks after each hand ({draft.startingStackBb} BB)
           </label>
           <label className="flex cursor-pointer items-center gap-2 text-[var(--text)]">
             <input

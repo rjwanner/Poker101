@@ -9,6 +9,7 @@ export interface GameSettings {
   numPlayers: number;
   startingStackBb: number;
   autoRebuy: boolean;
+  resetStacksEachHand: boolean;
   heroName: string;
   profiles: (BotProfileId | null)[];
   advisorMode: AdvisorMode;
@@ -43,6 +44,7 @@ export function createDefaultSettings(
     numPlayers: 6,
     startingStackBb: 100,
     autoRebuy: true,
+    resetStacksEachHand: false,
     heroName: "You",
     profiles: defaultProfiles(),
     advisorMode: "AFTER_ACTION",
@@ -66,6 +68,7 @@ export function createDefaultSettings(
 export function copySettings(s: GameSettings): GameSettings {
   return {
     ...s,
+    resetStacksEachHand: Boolean(s.resetStacksEachHand),
     profiles: s.profiles.slice(),
   };
 }

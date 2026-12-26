@@ -4,6 +4,7 @@ import {
   buildPots,
   createDefaultSettings,
   createRng,
+  startingStackChips,
   Table,
 } from "../src";
 
@@ -72,5 +73,39 @@ describe("Betting engine rules & chip conservation", () => {
         expect(totalStacks).toBe(totalBuyIns);
       }
     }
+  });
+
+  it("resets all seat stacks to starting stack before each hand when resetStacksEachHand is enabled", () => {
+    const gs = createDefaultSettings({
+      numPlayers: 6,
+      startingStackBb: 100,
+      resetStacksEachHand: true,
+    });
+    const target = startingStackChips(gs);
+    const tbl = new Table(gs, createRng(42));
+    let sawChangedStack = false;
+
+    for (let h = 0; h < 20; h++) {
+      expect(tbl.startHand()).toBe(true);
+      for (const s of tbl.seats()) {
+        expect(s.stack + s.handCommitted).toBe(target);
+      }
+      while (tbl.isHandInProgress()) {
+        const d = BotPlayer.choose(tbl, tbl.actingSeat());
+        tbl.applyAction(d.type, d.raiseTo);
+      }
+      let totalStacks = 0;
+      let totalBuyIns = 0;
+      for (const s of tbl.seats()) {
+        if (s.stack !== target) {
+          sawChangedStack = true;
+        }
+        totalStacks += s.stack;
+        totalBuyIns += s.stats.buyIns;
+      }
+      expect(totalStacks).toBe(totalBuyIns);
+    }
+
+    expect(sawChangedStack).toBe(true);
   });
 });

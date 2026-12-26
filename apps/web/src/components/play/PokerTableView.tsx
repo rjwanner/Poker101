@@ -42,6 +42,8 @@ export interface TableViewState {
 export interface GradeToastData {
   grade: DecisionGrade;
   chosenLabel: string;
+  bestLabel: string;
+  bestEvBb: number;
   evLossBb: number;
 }
 
@@ -218,30 +220,52 @@ export function PokerTableView({
       {gradeToast && (
         <div className="pointer-events-none absolute inset-x-0 top-2.5 z-30 flex justify-center px-2 sm:top-3">
           <div
-            className={`animate-toast-in pointer-events-auto flex max-w-full items-center gap-2 rounded-full border px-3 py-1.5 text-[11px] font-bold shadow-[0_8px_24px_rgba(0,0,0,0.55)] backdrop-blur-md sm:text-xs ${toastToneClass(
+            className={`animate-toast-in pointer-events-auto flex max-w-[94%] items-center gap-2 rounded-2xl border px-3 py-1.5 text-[11px] font-bold shadow-[0_8px_24px_rgba(0,0,0,0.55)] backdrop-blur-md sm:text-xs ${toastToneClass(
               gradeToast.grade
             )}`}
           >
             <button
               type="button"
               onClick={onOpenAdvisor}
-              className="flex min-w-0 items-center gap-1.5 truncate text-left"
+              className="flex min-w-0 flex-col items-start gap-0.5 text-left"
               title="Open EV & GTO Advisor"
             >
-              <span className="uppercase tracking-wide">
-                {gradeToast.grade === "BEST" ? "★ " : ""}
-                {GRADE_META[gradeToast.grade].label}
-              </span>
-              <span className="opacity-50">·</span>
-              <span className="truncate font-mono font-semibold tabular-nums">
-                {gradeToast.chosenLabel} (−{gradeToast.evLossBb.toFixed(2)} BB)
-              </span>
+              {gradeToast.grade === "BEST" ? (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="uppercase tracking-wide">
+                    ★ {GRADE_META[gradeToast.grade].label}
+                  </span>
+                  <span className="opacity-50">·</span>
+                  <span className="font-mono font-semibold tabular-nums">
+                    {gradeToast.chosenLabel} (Optimal)
+                  </span>
+                </div>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="uppercase tracking-wide">
+                      {GRADE_META[gradeToast.grade].label}
+                    </span>
+                    <span className="opacity-50">·</span>
+                    <span className="font-mono font-semibold tabular-nums">
+                      −{gradeToast.evLossBb.toFixed(2)} BB
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1 font-mono text-[10px] font-semibold text-white/90 sm:text-[11px]">
+                    <span className="opacity-80">You: {gradeToast.chosenLabel}</span>
+                    <span className="opacity-50">→</span>
+                    <span className="font-bold text-white">
+                      Best: {gradeToast.bestLabel}
+                    </span>
+                  </div>
+                </>
+              )}
             </button>
             {onDismissToast && (
               <button
                 type="button"
                 onClick={onDismissToast}
-                className="ml-0.5 rounded-full px-1 opacity-70 hover:opacity-100"
+                className="ml-0.5 shrink-0 rounded-full px-1 opacity-70 hover:opacity-100"
                 aria-label="Dismiss grade toast"
               >
                 ✕

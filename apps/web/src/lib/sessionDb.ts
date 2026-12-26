@@ -12,6 +12,7 @@ export interface StoredHandRecord {
   id: string;
   timestamp: number;
   handNumber: number;
+  position?: string;
   netBb: number;
   evNetBb: number;
   vpip: boolean;

@@ -2,12 +2,14 @@
 
 import {
   GRADE_META,
+  type ActionOption,
   type Advice,
   type DecisionGrade,
   type DecisionRecord,
   type DecisionSnapshot,
 } from "@holdem/poker-engine";
 import Link from "next/link";
+import { useState } from "react";
 
 interface AdvisorPanelProps {
   spotText: string;
@@ -39,7 +41,6 @@ function buildEquityLink(snap: DecisionSnapshot | null): string {
   const hero = snap.heroCards[0] + snap.heroCards[1];
   const board = snap.boardCards.join("");
   const params = new URLSearchParams();
-  // Send hero hand and up to 4 opponent slots ("random" or compact notation if available)
   params.set("p0", hero);
   const oppCount = Math.max(1, Math.min(4, snap.opponents.length));
   for (let i = 0; i < oppCount; i++) {
@@ -47,6 +48,63 @@ function buildEquityLink(snap: DecisionSnapshot | null): string {
   }
   if (board) params.set("b", board);
   return `/tools/equity?${params.toString()}`;
+}
+
+function friendlyActionExplanation(
+  opt: ActionOption,
+  advice: Advice
+): { summary: string; chips: string[] } {
+  if (opt.type === "FOLD") {
+    return {
+      summary:
+        "Give up the pot now (0.00 BB baseline — best when continuing loses money).",
+      chips: [],
+    };
+  }
+  if (opt.type === "CHECK") {
+    const eqPct = (advice.realizedEquity * 100).toFixed(0);
+    return {
+      summary: `See the next card for free and realize about ${eqPct}% equity.`,
+      chips: [],
+    };
+  }
+  if (opt.type === "CALL") {
+    const reqPct = (advice.requiredEquity * 100).toFixed(1);
+    const realPct = (advice.realizedEquity * 100).toFixed(1);
+    const profitable = advice.realizedEquity >= advice.requiredEquity;
+    return {
+      summary: profitable
+        ? `Needs ${reqPct}% equity to break even and you realize ${realPct}% — profitable call.`
+        : `Needs ${reqPct}% equity to break even, but you only realize ${realPct}% — below pot odds.`,
+      chips: [`Need ${reqPct}%`, `Realized ${realPct}%`],
+    };
+  }
+
+  // BET / RAISE
+  const foldPct = Math.round(opt.foldEquity * 100);
+  const callEqPct = Math.round(opt.eqVsCalled * 100);
+  const bluffPct = Math.round(opt.bluffShareOpt * 100);
+
+  let summary: string;
+  if (opt.evBb < 0) {
+    summary =
+      "Loses money long-term here — opponents call too often with stronger hands.";
+  } else if (callEqPct >= 55) {
+    summary =
+      "Value bet: you stay well ahead even when called, while also winning uncontested sometimes.";
+  } else {
+    summary =
+      "Semi-bluff / pressure: fold equity combined with your equity when called makes this +EV.";
+  }
+
+  return {
+    summary,
+    chips: [
+      `Folds out ~${foldPct}%`,
+      `Win if called ~${callEqPct}%`,
+      `Bluff share ~${bluffPct}%`,
+    ],
+  };
 }
 
 export function AdvisorPanel({
@@ -58,6 +116,8 @@ export function AdvisorPanel({
   canPeek,
   onPeek,
 }: AdvisorPanelProps) {
+  const [activeMetric, setActiveMetric] = useState<string | null>(null);
+
   const eqText = advice
     ? `${(advice.equity * 100).toFixed(1)}% (${
         advice.exactEquity
@@ -85,10 +145,44 @@ export function AdvisorPanel({
     : "—";
   const sprText = advice ? advice.spr.toFixed(1) : "—";
 
+  const metrics = [
+    {
+      label: "Equity (±CI)",
+      val: eqText,
+      tip: "Your chance to win at showdown vs opponent ranges. (±CI shows the 95% confidence margin for Monte Carlo estimates.)",
+    },
+    {
+      label: "Realized Eq",
+      val: realEqText,
+      tip: "Raw equity adjusted by playability factor (R) for position, hand type, and stack depth.",
+    },
+    {
+      label: "Pot Odds Need",
+      val: reqEqText,
+      tip: "Minimum equity needed for a call to break even based on the pot and bet size.",
+    },
+    {
+      label: "MDF",
+      val: mdfText,
+      tip: "Minimum Defense Frequency: share of your range that must continue so bluffs cannot profit automatically.",
+    },
+    {
+      label: "Alpha",
+      val: alphaText,
+      tip: "How often a pure (0%-equity) bluff needs your opponent to fold just to break even.",
+    },
+    {
+      label: "SPR",
+      val: sprText,
+      tip: "Stack-to-Pot Ratio: effective remaining stack divided by the pot. Low SPR favors committing strong top pairs and overpairs.",
+    },
+  ];
+
+  const selectedMetricObj = metrics.find((m) => m.label === activeMetric) ?? null;
   const equityHref = buildEquityLink(snapshotForAnalysis);
 
   return (
-    <aside className="flex h-full min-h-0 flex-col gap-3 p-4">
+    <aside className="flex h-full min-h-0 flex-col gap-2.5 p-3.5 sm:p-4">
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
           EV &amp; GTO Advisor
@@ -104,184 +198,238 @@ export function AdvisorPanel({
       {/* Spot label */}
       <div className="text-sm font-bold text-[var(--accent)]">{spotText}</div>
 
-      {/* Grade banner */}
+      {/* Grade banner — always shows BOTH your move and the best move */}
       {gradedRecord ? (
         <div
-          className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs font-bold shadow-sm ${gradeBadgeStyle(
+          className={`space-y-1.5 rounded-xl border px-3 py-2.5 text-xs shadow-sm ${gradeBadgeStyle(
             gradedRecord.grade
           )}`}
         >
-          <span className="uppercase tracking-wide">
-            {GRADE_META[gradedRecord.grade].label}
-          </span>
-          <span className="font-mono font-semibold tabular-nums">
-            {gradedRecord.chosenLabel} · EV lost: {gradedRecord.evLossBb.toFixed(2)} BB
-          </span>
+          <div className="flex flex-wrap items-center justify-between gap-2 font-bold">
+            <span className="uppercase tracking-wide">
+              {gradedRecord.grade === "BEST" ? "★ " : ""}
+              {GRADE_META[gradedRecord.grade].label}
+            </span>
+            <span className="font-mono tabular-nums">
+              {gradedRecord.grade === "BEST"
+                ? "Optimal play"
+                : `EV lost: −${gradedRecord.evLossBb.toFixed(2)} BB`}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-current/20 pt-1.5 font-mono text-[11px] text-white">
+            <span>
+              <span className="opacity-70">You: </span>
+              <strong>{gradedRecord.chosenLabel}</strong>
+            </span>
+            <span>
+              <span className="text-[#86efac]">Best: </span>
+              <strong>
+                {gradedRecord.bestLabel} (
+                {gradedRecord.bestEvBb >= 0 ? "+" : ""}
+                {gradedRecord.bestEvBb.toFixed(2)} BB)
+              </strong>
+            </span>
+          </div>
         </div>
       ) : advice ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--gold)]/45 bg-[var(--gold)]/10 px-3 py-2 text-xs font-bold text-[var(--gold)]">
-          <span>Best EV: {advice.bestOption.label}</span>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--gold)]/45 bg-[var(--gold)]/10 px-3 py-2 text-xs font-bold text-[var(--gold)]">
+          <span>★ Best EV: {advice.bestOption.label}</span>
           <span className="font-mono tabular-nums">
             {advice.bestOption.evBb >= 0 ? "+" : ""}
             {advice.bestOption.evBb.toFixed(2)} BB
           </span>
         </div>
       ) : (
-        <div className="rounded-lg border border-[var(--border)] bg-[var(--panel-alt)]/70 px-3 py-2 text-xs text-[var(--text-muted)]">
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--panel-alt)]/70 px-3 py-2 text-xs text-[var(--text-muted)]">
           {loading ? "Calculating equity & EV..." : "No active evaluation yet."}
         </div>
       )}
 
-      {/* 6 metric tiles */}
-      <div className="grid grid-cols-3 gap-1.5">
-        {[
-          {
-            label: "Equity (±CI)",
-            val: eqText,
-            tip: "Estimated chance to win at showdown vs opponent ranges, with 95% confidence interval for Monte Carlo samples.",
-          },
-          {
-            label: "Realized Eq",
-            val: realEqText,
-            tip: "Raw equity adjusted by the realization factor (R) for position, playability, and SPR.",
-          },
-          {
-            label: "Pot Odds Need",
-            val: reqEqText,
-            tip: "Minimum equity required to break even on a call based on the current pot and bet size.",
-          },
-          {
-            label: "MDF",
-            val: mdfText,
-            tip: "Minimum Defense Frequency: share of your range that must continue so a bluff cannot profit automatically.",
-          },
-          {
-            label: "Alpha",
-            val: alphaText,
-            tip: "Required fold equity for a pure (0%-equity) bluff to break even at this bet size.",
-          },
-          {
-            label: "SPR",
-            val: sprText,
-            tip: "Stack-to-Pot Ratio: effective remaining stack divided by the current pot.",
-          },
-        ].map((tile) => (
-          <div
-            key={tile.label}
-            title={tile.tip}
-            className="cursor-help rounded-lg border border-[var(--border)] bg-[var(--panel-alt)]/80 px-2 py-1.5 transition-colors hover:border-[var(--border-strong)]"
-          >
-            <div className="text-[9px] uppercase tracking-wide text-[var(--text-muted)]">
-              {tile.label}
-            </div>
-            <div className="mt-0.5 truncate font-mono text-[11px] font-bold text-white tabular-nums">
-              {tile.val}
-            </div>
+      {/* Scrollable inner body so nothing gets squished on phone or sidebar */}
+      <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-0.5">
+        {/* 6 tappable metric tiles */}
+        <div className="space-y-1.5">
+          <div className="grid grid-cols-3 gap-1.5">
+            {metrics.map((tile) => {
+              const selected = activeMetric === tile.label;
+              return (
+                <button
+                  key={tile.label}
+                  type="button"
+                  onClick={() =>
+                    setActiveMetric((cur) => (cur === tile.label ? null : tile.label))
+                  }
+                  title={tile.tip}
+                  className={`rounded-lg border px-2 py-1.5 text-left transition-colors ${
+                    selected
+                      ? "border-[var(--accent)] bg-[var(--accent)]/15"
+                      : "border-[var(--border)] bg-[var(--panel-alt)]/80 hover:border-[var(--border-strong)]"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1 text-[9px] uppercase tracking-wide text-[var(--text-muted)]">
+                    <span className="truncate">{tile.label}</span>
+                    <span className="opacity-60">?</span>
+                  </div>
+                  <div className="mt-0.5 truncate font-mono text-[11px] font-bold text-white tabular-nums">
+                    {tile.val}
+                  </div>
+                </button>
+              );
+            })}
           </div>
-        ))}
-      </div>
-
-      {/* Narrative summary */}
-      {advice && (
-        <div className="space-y-1 rounded-lg border border-[var(--border)] bg-[var(--panel-alt)]/60 p-2.5 text-[11px] leading-relaxed text-[var(--text)]">
-          <div>
-            <span className="font-semibold text-[var(--text-muted)]">Hand: </span>
-            {advice.features.madeHand}
-            {advice.features.drawText && (
-              <span className="text-[var(--gold)]">
-                {" "}
-                · {advice.features.drawText}
+          {selectedMetricObj && (
+            <div className="flex items-start justify-between gap-2 rounded-lg border border-[var(--accent)]/35 bg-[var(--accent)]/10 px-2.5 py-1.5 text-[11px] leading-snug text-[var(--text)]">
+              <span>
+                <strong className="text-[var(--accent)]">
+                  {selectedMetricObj.label}:{" "}
+                </strong>
+                {selectedMetricObj.tip}
               </span>
-            )}
-          </div>
-          {advice.texture.cards > 0 && (
-            <div>
-              <span className="font-semibold text-[var(--text-muted)]">Board: </span>
-              {advice.texture.label} ({advice.texture.suitText}, wetness{" "}
-              {advice.texture.wetness})
-            </div>
-          )}
-          <div>
-            <span className="font-semibold text-[var(--text-muted)]">Villain: </span>
-            {advice.villainSummary}
-          </div>
-          <div>
-            <span className="font-semibold text-[var(--accent)]">GTO: </span>
-            {advice.gtoSummary}
-          </div>
-          {advice.exploitNote && (
-            <div className="text-[#86efac]">
-              <span className="font-semibold">Exploit: </span>
-              {advice.exploitNote}
+              <button
+                type="button"
+                onClick={() => setActiveMetric(null)}
+                className="shrink-0 opacity-70 hover:opacity-100"
+                aria-label="Close explanation"
+              >
+                ✕
+              </button>
             </div>
           )}
         </div>
-      )}
 
-      {/* Action EV comparison table */}
-      <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-[var(--border)] bg-[var(--bg)]/60">
-        <table className="w-full text-left text-[11px]">
-          <thead className="sticky top-0 z-10 bg-[var(--panel-alt)] text-[var(--text-muted)]">
-            <tr>
-              <th className="px-2 py-1.5 font-semibold">Action</th>
-              <th className="px-2 py-1.5 text-right font-semibold">EV</th>
-              <th className="px-2 py-1.5 text-right font-semibold">GTO%</th>
-              <th className="px-2 py-1.5 font-semibold">Note</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[var(--border)]/40">
-            {advice ? (
-              advice.options.map((opt, idx) => {
-                const isBest = opt.label === advice.bestOption.label && opt.type === advice.bestOption.type;
-                const gtoPct = Math.round(opt.gtoFreq * 100);
-                return (
-                  <tr
-                    key={`${opt.type}-${opt.amountTo}-${idx}`}
-                    className={isBest ? "bg-[var(--green)]/10" : "hover:bg-white/[0.02]"}
-                  >
-                    <td className="whitespace-nowrap px-2 py-1.5 font-semibold text-white">
-                      {isBest && (
-                        <span className="mr-1 text-[var(--gold)]">★</span>
-                      )}
-                      {opt.label}
-                    </td>
-                    <td
-                      className={`whitespace-nowrap px-2 py-1.5 text-right font-mono font-bold tabular-nums ${
-                        opt.evBb >= 0 ? "text-[var(--green)]" : "text-[var(--red)]"
-                      }`}
-                    >
-                      {opt.evBb >= 0 ? "+" : ""}
-                      {opt.evBb.toFixed(2)}
-                    </td>
-                    <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-[var(--text-muted)] tabular-nums">
-                      <div className="inline-flex flex-col items-end gap-0.5">
-                        <span>{gtoPct}%</span>
-                        <span className="block h-1 w-10 overflow-hidden rounded-full bg-[var(--panel-alt)]">
-                          <span
-                            className="block h-full rounded-full bg-[var(--accent)]"
-                            style={{ width: `${Math.min(100, Math.max(0, gtoPct))}%` }}
-                          />
-                        </span>
-                      </div>
-                    </td>
-                    <td className="max-w-[120px] truncate px-2 py-1.5 text-[var(--text-muted)]" title={opt.note}>
-                      {opt.note}
-                    </td>
-                  </tr>
-                );
-              })
-            ) : (
-              <tr>
-                <td
-                  colSpan={4}
-                  className="px-3 py-6 text-center text-[var(--text-muted)]"
-                >
-                  Action EV breakdown appears here.
-                </td>
-              </tr>
+        {/* Narrative summary */}
+        {advice && (
+          <div className="space-y-1 rounded-lg border border-[var(--border)] bg-[var(--panel-alt)]/60 p-2.5 text-[11px] leading-relaxed text-[var(--text)]">
+            <div>
+              <span className="font-semibold text-[var(--text-muted)]">Hand: </span>
+              {advice.features.madeHand}
+              {advice.features.drawText && (
+                <span className="text-[var(--gold)]">
+                  {" "}
+                  · {advice.features.drawText}
+                </span>
+              )}
+            </div>
+            {advice.texture.cards > 0 && (
+              <div>
+                <span className="font-semibold text-[var(--text-muted)]">Board: </span>
+                {advice.texture.label} ({advice.texture.suitText}, wetness{" "}
+                {advice.texture.wetness})
+              </div>
             )}
-          </tbody>
-        </table>
+            <div>
+              <span className="font-semibold text-[var(--text-muted)]">Villain: </span>
+              {advice.villainSummary}
+            </div>
+            <div>
+              <span className="font-semibold text-[var(--accent)]">GTO: </span>
+              {advice.gtoSummary}
+            </div>
+            {advice.exploitNote && (
+              <div className="text-[#86efac]">
+                <span className="font-semibold">Exploit: </span>
+                {advice.exploitNote}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Full-width beginner-friendly Action EV Cards (zero truncated notes) */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+            <span>Action EV Breakdown</span>
+            <span>EV · GTO Freq</span>
+          </div>
+
+          {advice ? (
+            advice.options.map((opt, idx) => {
+              const isBest =
+                opt.label === advice.bestOption.label &&
+                opt.type === advice.bestOption.type;
+              const isChosen =
+                gradedRecord !== null &&
+                gradedRecord.chosenLabel === opt.label;
+              const gtoPct = Math.round(opt.gtoFreq * 100);
+              const { summary, chips } = friendlyActionExplanation(opt, advice);
+
+              return (
+                <div
+                  key={`${opt.type}-${opt.amountTo}-${idx}`}
+                  className={`rounded-xl border p-2.5 text-xs transition-colors ${
+                    isBest
+                      ? "border-[var(--green)]/50 bg-[var(--green)]/[0.08]"
+                      : isChosen
+                        ? "border-[var(--accent)]/50 bg-[var(--accent)]/[0.08]"
+                        : "border-[var(--border)] bg-[var(--bg)]/60"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-bold text-white">{opt.label}</span>
+                      {isBest && (
+                        <span className="rounded-full bg-[var(--gold)]/20 px-1.5 py-px text-[9px] font-bold uppercase text-[var(--gold)]">
+                          ★ Best
+                        </span>
+                      )}
+                      {isChosen && (
+                        <span className="rounded-full bg-[var(--accent)]/20 px-1.5 py-px text-[9px] font-bold uppercase text-[var(--accent)]">
+                          Your move
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-2 font-mono tabular-nums">
+                      <span
+                        className={`font-bold ${
+                          opt.evBb >= 0 ? "text-[var(--green)]" : "text-[var(--red)]"
+                        }`}
+                      >
+                        {opt.evBb >= 0 ? "+" : ""}
+                        {opt.evBb.toFixed(2)} BB
+                      </span>
+                      <span className="text-[11px] text-[var(--text-muted)]">
+                        {gtoPct}%
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Subtle GTO frequency bar */}
+                  <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-[var(--panel-alt)]">
+                    <div
+                      className="h-full rounded-full"
+                      style={{
+                        width: `${Math.min(100, Math.max(0, gtoPct))}%`,
+                        backgroundColor: isBest ? "var(--green)" : "var(--accent)",
+                      }}
+                    />
+                  </div>
+
+                  {/* Full plain-English explanation (never cut off!) */}
+                  <p className="mt-1.5 text-[11px] leading-snug text-[var(--text)]/90">
+                    {summary}
+                  </p>
+
+                  {chips.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      {chips.map((chip) => (
+                        <span
+                          key={chip}
+                          className="rounded-md border border-[var(--border)] bg-[var(--panel-alt)]/80 px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)] tabular-nums"
+                        >
+                          {chip}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          ) : (
+            <div className="rounded-xl border border-dashed border-[var(--border)] px-3 py-6 text-center text-[11px] text-[var(--text-muted)]">
+              Action EV breakdown appears here once you&apos;re in a hand.
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Footer buttons */}

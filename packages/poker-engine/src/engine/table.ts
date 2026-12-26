@@ -313,7 +313,17 @@ export class Table {
 
   startHand(): boolean {
     const n = this.seatList.length;
-    if (this.settingsObj.autoRebuy) {
+    if (this.settingsObj.resetStacksEachHand) {
+      const target = startingStackChips(this.settingsObj);
+      for (let i = 0; i < n; i++) {
+        const s = this.seatList[i];
+        const delta = target - s.stack;
+        if (delta !== 0) {
+          s.stack = target;
+          s.stats.buyIns += delta;
+        }
+      }
+    } else if (this.settingsObj.autoRebuy) {
       const target = startingStackChips(this.settingsObj);
       for (let i = 0; i < n; i++) {
         const s = this.seatList[i];

@@ -20,7 +20,15 @@ import {
   type StoredDecisionRecord,
   type StoredHandRecord,
 } from "@/lib/sessionDb";
+import {
+  buildPositionBreakdown,
+  buildTrendSummary,
+  filterByTimeRange,
+  TIME_RANGE_OPTIONS,
+  type TimeRange,
+} from "@/lib/statsAnalytics";
 import { gradeBadgeStyle } from "../play/AdvisorPanel";
+import { AccuracyTrendChart } from "./AccuracyTrendChart";
 import { EvLineChart } from "./EvLineChart";
 
 type GradeFilter = "ALL" | "ERRORS" | "INACC_PLUS" | "GOOD_BEST";
@@ -56,10 +64,20 @@ function hudNoteBadgeClass(note: string): string {
 
 const STREETS: readonly Street[] = ["PREFLOP", "FLOP", "TURN", "RIVER"];
 
+const TREND_MODE_LABEL = {
+  BLOCKS: "By block",
+  HOURS: "Hourly",
+  DAYS: "Daily",
+  WEEKS: "Weekly",
+} as const;
+
 export function StatsDashboard() {
   const [hands, setHands] = useState<StoredHandRecord[]>([]);
   const [decisions, setDecisions] = useState<StoredDecisionRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [timeRange, setTimeRange] = useState<TimeRange>("ALL");
+  const [trendMetric, setTrendMetric] = useState<"accuracy" | "evLoss">("accuracy");
+  const [positionFilter, setPositionFilter] = useState<string | null>(null);
   const [gradeFilter, setGradeFilter] = useState<GradeFilter>("ALL");
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -79,19 +97,51 @@ export function StatsDashboard() {
     void reload();
   }, [reload]);
 
+  const scopedHands = useMemo(
+    () => filterByTimeRange(hands, timeRange),
+    [hands, timeRange]
+  );
+
+  const scopedDecisions = useMemo(
+    () => filterByTimeRange(decisions, timeRange),
+    [decisions, timeRange]
+  );
+
+  const trendSummary = useMemo(
+    () => buildTrendSummary(scopedDecisions, timeRange),
+    [scopedDecisions, timeRange]
+  );
+
+  const positionRows = useMemo(
+    () => buildPositionBreakdown(scopedHands, scopedDecisions),
+    [scopedHands, scopedDecisions]
+  );
+
+  const topLeakPosition = useMemo(() => {
+    let bestPos: string | null = null;
+    let maxLoss = 0;
+    for (const r of positionRows) {
+      if (r.decisions > 0 && r.totalEvLossBb > maxLoss) {
+        maxLoss = r.totalEvLossBb;
+        bestPos = r.position;
+      }
+    }
+    return bestPos;
+  }, [positionRows]);
+
   const tracker = useMemo(() => {
     const tr = new SessionTracker();
-    for (const h of hands) {
+    for (const h of scopedHands) {
       tr.recordHand(h.netBb, h.evNetBb);
     }
-    for (const d of decisions) {
+    for (const d of scopedDecisions) {
       tr.recordDecision(d);
     }
     return tr;
-  }, [hands, decisions]);
+  }, [scopedHands, scopedDecisions]);
 
   const hudRows = useMemo(() => {
-    const n = hands.length;
+    const n = scopedHands.length;
     let vpipHands = 0;
     let pfrHands = 0;
     let sawFlop = 0;
@@ -101,7 +151,7 @@ export function StatsDashboard() {
     let aggActions = 0;
     let calls = 0;
 
-    for (const h of hands) {
+    for (const h of scopedHands) {
       if (h.vpip) vpipHands++;
       if (h.pfr) pfrHands++;
       if (h.sawFlop) sawFlop++;
@@ -155,7 +205,7 @@ export function StatsDashboard() {
         note: sawFlop === 0 ? "-" : "Showdown %",
       },
     ];
-  }, [hands]);
+  }, [scopedHands]);
 
   const streetBreakdown = tracker.streetBreakdown();
   const gradeCounts = tracker.gradeCounts();
@@ -166,10 +216,13 @@ export function StatsDashboard() {
 
   const filteredDecisions = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return decisions
+    return scopedDecisions
       .slice()
       .reverse()
       .filter((d) => {
+        if (positionFilter && d.position !== positionFilter) {
+          return false;
+        }
         if (gradeFilter === "ERRORS" && d.grade !== "MISTAKE" && d.grade !== "BLUNDER") {
           return false;
         }
@@ -196,10 +249,11 @@ export function StatsDashboard() {
           STREET_INFO[d.street].label.toLowerCase().includes(q)
         );
       });
-  }, [decisions, gradeFilter, search]);
+  }, [scopedDecisions, positionFilter, gradeFilter, search]);
 
-  const selectedDecision =
-    selectedId ? decisions.find((d) => d.id === selectedId) ?? null : null;
+  const selectedDecision = selectedId
+    ? scopedDecisions.find((d) => d.id === selectedId) ?? null
+    : null;
 
   const handleExportCsv = () => {
     const csv = exportDecisionsCsv(decisions);
@@ -285,6 +339,65 @@ export function StatsDashboard() {
         </div>
       )}
 
+      {/* Time-range filter bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--panel)] px-3.5 py-2.5">
+        <div
+          className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-[var(--bg)] p-1"
+          role="group"
+          aria-label="Stats time range"
+        >
+          {TIME_RANGE_OPTIONS.map((opt) => {
+            const active = timeRange === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => {
+                  setTimeRange(opt.id);
+                  setSelectedId(null);
+                }}
+                className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors ${
+                  active
+                    ? "bg-[var(--accent)] text-white shadow-xs"
+                    : "text-[var(--text-muted)] hover:text-white"
+                }`}
+              >
+                <span className="sm:hidden">{opt.shortLabel}</span>
+                <span className="hidden sm:inline">{opt.label}</span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="text-xs font-mono text-[var(--text-muted)] tabular-nums">
+          {loading
+            ? "Loading..."
+            : `${scopedHands.length} ${scopedHands.length === 1 ? "hand" : "hands"} · ${scopedDecisions.length} ${scopedDecisions.length === 1 ? "decision" : "decisions"}`}
+        </div>
+      </div>
+
+      {/* Range has no records while all-time history exists */}
+      {!loading &&
+        hands.length > 0 &&
+        scopedHands.length === 0 &&
+        scopedDecisions.length === 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--panel-alt)] px-4 py-3 text-xs">
+            <span className="text-[var(--text-muted)]">
+              No hands or decisions recorded in{" "}
+              <strong className="text-white">
+                {TIME_RANGE_OPTIONS.find((o) => o.id === timeRange)?.label}
+              </strong>
+              .
+            </span>
+            <button
+              type="button"
+              onClick={() => setTimeRange("ALL")}
+              className="rounded-md border border-[var(--accent)]/60 bg-[var(--accent)]/15 px-3 py-1 font-semibold text-[var(--accent)] hover:bg-[var(--accent)]/25"
+            >
+              Show All Time
+            </button>
+          </div>
+        )}
+
       {/* Empty-state CTA banner when no hands have been recorded yet */}
       {!loading && hands.length === 0 && (
         <div className="card-surface flex flex-wrap items-center justify-between gap-4 rounded-xl border-l-4 border-l-[var(--green)] px-5 py-4">
@@ -367,27 +480,95 @@ export function StatsDashboard() {
         ))}
       </div>
 
-      {/* Center: Chart + 3 Breakdown Cards */}
+      {/* Center: Charts + 3 Breakdown Cards */}
       <div className="grid min-w-0 gap-4 sm:gap-5 lg:grid-cols-12">
-        <section className="min-w-0 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-3.5 sm:p-4 lg:col-span-8">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-              Cumulative Winnings vs All-In EV (BB)
-            </h2>
-            <div className="flex items-center gap-4 text-[11px] text-[var(--text-muted)]">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-2 w-4 rounded-xs bg-[var(--green)]" /> Net BB
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-2 w-4 rounded-xs bg-[var(--gold)]" /> All-In EV
-              </span>
+        <div className="min-w-0 space-y-4 lg:col-span-8">
+          <section className="min-w-0 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-3.5 sm:p-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                Cumulative Winnings vs All-In EV (BB)
+              </h2>
+              <div className="flex items-center gap-4 text-[11px] text-[var(--text-muted)]">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2 w-4 rounded-xs bg-[var(--green)]" /> Net BB
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2 w-4 rounded-xs bg-[var(--gold)]" /> All-In EV
+                </span>
+              </div>
             </div>
-          </div>
-          <EvLineChart
-            netSeries={tracker.cumulativeNetSeries()}
-            evSeries={tracker.cumulativeEvSeries()}
-          />
-        </section>
+            <EvLineChart
+              netSeries={tracker.cumulativeNetSeries()}
+              evSeries={tracker.cumulativeEvSeries()}
+            />
+          </section>
+
+          <section className="min-w-0 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-3.5 sm:p-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                  Improvement Over Time
+                </h2>
+                {trendSummary.buckets.length > 0 && (
+                  <span className="rounded bg-[var(--panel-alt)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
+                    {TREND_MODE_LABEL[trendSummary.mode]}
+                  </span>
+                )}
+                {trendMetric === "accuracy" &&
+                  trendSummary.accuracyDeltaPct !== null && (
+                    <span
+                      className={`rounded-full border px-2 py-px font-mono text-[10px] font-semibold tabular-nums ${
+                        trendSummary.accuracyDeltaPct >= 0
+                          ? "border-[var(--green)]/40 bg-[var(--green)]/15 text-[#86efac]"
+                          : "border-[var(--orange)]/45 bg-[var(--orange)]/15 text-[#fdba74]"
+                      }`}
+                    >
+                      {trendSummary.accuracyDeltaPct >= 0 ? "+" : ""}
+                      {trendSummary.accuracyDeltaPct.toFixed(1)}% recent vs early
+                    </span>
+                  )}
+                {trendMetric === "evLoss" &&
+                  trendSummary.evLossDeltaBb !== null && (
+                    <span
+                      className={`rounded-full border px-2 py-px font-mono text-[10px] font-semibold tabular-nums ${
+                        trendSummary.evLossDeltaBb <= 0
+                          ? "border-[var(--green)]/40 bg-[var(--green)]/15 text-[#86efac]"
+                          : "border-[var(--orange)]/45 bg-[var(--orange)]/15 text-[#fdba74]"
+                      }`}
+                    >
+                      {trendSummary.evLossDeltaBb > 0 ? "+" : ""}
+                      {trendSummary.evLossDeltaBb.toFixed(2)} BB/dec recent vs early
+                    </span>
+                  )}
+              </div>
+              <div className="inline-flex rounded-md bg-[var(--bg)] p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setTrendMetric("accuracy")}
+                  className={`rounded px-2.5 py-1 font-semibold transition-colors ${
+                    trendMetric === "accuracy"
+                      ? "bg-[var(--accent)]/25 text-[var(--accent)]"
+                      : "text-[var(--text-muted)] hover:text-white"
+                  }`}
+                >
+                  Accuracy %
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTrendMetric("evLoss")}
+                  className={`rounded px-2.5 py-1 font-semibold transition-colors ${
+                    trendMetric === "evLoss"
+                      ? "bg-[var(--orange)]/25 text-[#fdba74]"
+                      : "text-[var(--text-muted)] hover:text-white"
+                  }`}
+                >
+                  EV Loss / Dec
+                </button>
+              </div>
+            </div>
+            <AccuracyTrendChart summary={trendSummary} metric={trendMetric} />
+          </section>
+        </div>
 
         <div className="min-w-0 space-y-4 lg:col-span-4">
           {/* HUD vs GTO Baseline */}
@@ -482,7 +663,9 @@ export function StatsDashboard() {
               {GRADE_ORDER.map((g) => {
                 const cnt = gradeCounts[g];
                 const share =
-                  decisions.length === 0 ? 0 : (cnt / decisions.length) * 100;
+                  scopedDecisions.length === 0
+                    ? 0
+                    : (cnt / scopedDecisions.length) * 100;
                 return (
                   <div key={g} className="flex items-center gap-2">
                     <span className="w-20 shrink-0 text-[var(--text-muted)]">
@@ -510,12 +693,203 @@ export function StatsDashboard() {
         </div>
       </div>
 
+      {/* Performance by Position */}
+      <section className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+              Performance by Position
+            </h2>
+            <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+              Tap a position to filter graded decisions below.
+            </p>
+          </div>
+          {positionFilter && (
+            <button
+              type="button"
+              onClick={() => setPositionFilter(null)}
+              className="rounded-md border border-[var(--accent)]/60 bg-[var(--accent)]/15 px-2.5 py-1 text-[11px] font-semibold text-[var(--accent)] hover:bg-[var(--accent)]/25"
+            >
+              Clear position filter ({positionFilter}) ✕
+            </button>
+          )}
+        </div>
+
+        {positionRows.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-[var(--border)] py-6 text-center text-xs text-[var(--text-muted)]">
+            No positional data in this range yet. Play hands with Advisor enabled to spot leaks by seat.
+          </div>
+        ) : (
+          <>
+            {/* Mobile compact tappable position cards */}
+            <div className="grid grid-cols-2 gap-2 sm:hidden">
+              {positionRows.map((row) => {
+                const active = positionFilter === row.position;
+                const isTopLeak = topLeakPosition === row.position;
+                return (
+                  <button
+                    key={row.position}
+                    type="button"
+                    onClick={() =>
+                      setPositionFilter((cur) =>
+                        cur === row.position ? null : row.position
+                      )
+                    }
+                    className={`rounded-xl border p-2.5 text-left text-xs transition-colors ${
+                      active
+                        ? "border-[var(--accent)] bg-[var(--accent)]/15"
+                        : "border-[var(--border)] bg-[var(--bg)]/60"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="font-mono text-sm font-bold text-white">
+                        {row.position}
+                      </span>
+                      {isTopLeak && (
+                        <span className="rounded-full border border-[var(--orange)]/45 bg-[var(--orange)]/15 px-1.5 py-px text-[9px] font-semibold text-[#fdba74]">
+                          Top leak
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-1.5 flex items-baseline justify-between gap-1 font-mono tabular-nums">
+                      <span className="text-[11px] text-[var(--accent)]">
+                        {row.decisions > 0 ? `${row.accuracyPct.toFixed(0)}%` : "—"}
+                      </span>
+                      <span className="text-xs font-bold text-white">
+                        {row.decisions > 0
+                          ? `−${row.totalEvLossBb.toFixed(2)} BB`
+                          : "—"}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 flex items-center justify-between gap-1 text-[10px] text-[var(--text-muted)] tabular-nums">
+                      <span>
+                        {row.decisions} dec · {row.errors} err
+                      </span>
+                      {row.hands > 0 && (
+                        <span
+                          className={
+                            row.netBb >= 0
+                              ? "text-[var(--green)]"
+                              : "text-[var(--red)]"
+                          }
+                        >
+                          {row.netBb >= 0 ? "+" : ""}
+                          {row.netBb.toFixed(1)}
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Desktop table */}
+            <div className="hidden overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--bg)]/50 sm:block">
+              <table className="w-full min-w-[600px] text-left text-xs">
+                <thead className="bg-[var(--panel-alt)] text-[var(--text-muted)]">
+                  <tr>
+                    <th className="px-3 py-2 font-semibold">Position</th>
+                    <th className="px-3 py-2 text-right font-semibold">Hands</th>
+                    <th className="px-3 py-2 text-right font-semibold">Net BB</th>
+                    <th className="px-3 py-2 text-right font-semibold">Decs</th>
+                    <th className="px-3 py-2 text-right font-semibold">Accuracy</th>
+                    <th className="px-3 py-2 text-right font-semibold">Errors</th>
+                    <th className="px-3 py-2 text-right font-semibold">Avg Loss</th>
+                    <th className="px-3 py-2 text-right font-semibold">Total EV Lost</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border)]/40 font-mono tabular-nums">
+                  {positionRows.map((row) => {
+                    const active = positionFilter === row.position;
+                    const isTopLeak = topLeakPosition === row.position;
+                    return (
+                      <tr
+                        key={row.position}
+                        onClick={() =>
+                          setPositionFilter((cur) =>
+                            cur === row.position ? null : row.position
+                          )
+                        }
+                        className={`cursor-pointer transition-colors hover:bg-[var(--panel-alt)]/60 ${
+                          active ? "bg-[var(--accent)]/15" : ""
+                        }`}
+                      >
+                        <td className="px-3 py-2 font-sans">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono font-bold text-white">
+                              {row.position}
+                            </span>
+                            {isTopLeak && (
+                              <span className="rounded-full border border-[var(--orange)]/45 bg-[var(--orange)]/15 px-2 py-px text-[10px] font-semibold text-[#fdba74]">
+                                Top leak
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2 text-right text-[var(--text-muted)]">
+                          {row.hands > 0 ? row.hands : "—"}
+                        </td>
+                        <td
+                          className={`px-3 py-2 text-right font-semibold ${
+                            row.hands === 0
+                              ? "text-[var(--text-muted)]"
+                              : row.netBb >= 0
+                                ? "text-[var(--green)]"
+                                : "text-[var(--red)]"
+                          }`}
+                        >
+                          {row.hands > 0
+                            ? `${row.netBb >= 0 ? "+" : ""}${row.netBb.toFixed(1)}`
+                            : "—"}
+                        </td>
+                        <td className="px-3 py-2 text-right text-[var(--text)]">
+                          {row.decisions}
+                        </td>
+                        <td className="px-3 py-2 text-right font-semibold text-[var(--accent)]">
+                          {row.decisions > 0
+                            ? `${row.accuracyPct.toFixed(1)}%`
+                            : "—"}
+                        </td>
+                        <td className="px-3 py-2 text-right text-[var(--orange)]">
+                          {row.errors}
+                        </td>
+                        <td className="px-3 py-2 text-right text-[var(--text)]">
+                          {row.decisions > 0
+                            ? `${row.avgEvLossBb.toFixed(2)} BB`
+                            : "—"}
+                        </td>
+                        <td className="px-3 py-2 text-right font-bold text-white">
+                          {row.decisions > 0
+                            ? `${row.totalEvLossBb.toFixed(2)} BB`
+                            : "—"}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </section>
+
       {/* Bottom: Graded Decision History + Export/Import */}
       <section className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-            Graded Decision History ({filteredDecisions.length})
-          </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+              Graded Decision History ({filteredDecisions.length})
+            </h2>
+            {positionFilter && (
+              <button
+                type="button"
+                onClick={() => setPositionFilter(null)}
+                className="inline-flex items-center gap-1 rounded-full border border-[var(--accent)]/60 bg-[var(--accent)]/15 px-2 py-0.5 text-[10px] font-semibold text-[var(--accent)] hover:bg-[var(--accent)]/25"
+              >
+                Pos: {positionFilter} ✕
+              </button>
+            )}
+          </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex flex-wrap gap-1">
@@ -556,7 +930,7 @@ export function StatsDashboard() {
         <div className="max-h-96 space-y-2 overflow-y-auto md:hidden">
           {filteredDecisions.length === 0 ? (
             <div className="rounded-lg border border-dashed border-[var(--border)] py-6 text-center text-xs text-[var(--text-muted)]">
-              {decisions.length === 0
+              {scopedDecisions.length === 0
                 ? "No graded decisions yet. Play hands with Advisor enabled."
                 : "No decisions match the current filter."}
             </div>
@@ -634,7 +1008,7 @@ export function StatsDashboard() {
                     colSpan={9}
                     className="py-8 text-center text-[var(--text-muted)]"
                   >
-                    {decisions.length === 0
+                    {scopedDecisions.length === 0
                       ? "No graded decisions yet. Play hands with Advisor enabled to populate this table."
                       : "No decisions match the current filter."}
                   </td>

@@ -167,12 +167,14 @@ export function PlayWorkspace() {
     setGradeToast({
       grade: rec.grade,
       chosenLabel: rec.chosenLabel,
+      bestLabel: rec.bestLabel,
+      bestEvBb: rec.bestEvBb,
       evLossBb: rec.evLossBb,
     });
     toastTimerRef.current = setTimeout(() => {
       setGradeToast(null);
       toastTimerRef.current = null;
-    }, 3200);
+    }, 4200);
   }, []);
 
   const clearTimers = useCallback(() => {
@@ -491,8 +493,10 @@ export function PlayWorkspace() {
               }));
           }
 
+          const heroPos = t.positionOf(0);
           void appendHand({
             handNumber: res.handNumber,
+            position: heroPos && heroPos !== "-" ? heroPos : undefined,
             netBb: heroNetBb,
             evNetBb: heroEvBb,
             vpip: startStats ? endStats.vpipHands > startStats.vpipHands : false,
@@ -555,7 +559,7 @@ export function PlayWorkspace() {
       setHasHandHistory(false);
       setShareData(null);
       setStatus(
-        `${s.numPlayers}-max · ${s.startingStackBb} BB stacks · 0.5/1 blinds`
+        `${s.numPlayers}-max · ${s.startingStackBb} BB stacks${s.resetStacksEachHand ? " (reset each hand)" : ""} · 0.5/1 blinds`
       );
       syncView(tbl, "");
     },
