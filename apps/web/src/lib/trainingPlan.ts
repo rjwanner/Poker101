@@ -22,6 +22,7 @@ export interface DailyPlanContext {
   todayAccuracyPct: number;
   todayAvgEvLossBb: number;
   completedLessonSlugs: ReadonlySet<string>;
+  completedLessons?: Readonly<Record<string, string>>;
 }
 
 export interface DailyTask {
@@ -147,11 +148,58 @@ function writeProfile(next: TrainingProfile): void {
   }
 }
 
-function nextLessonForTrack(
+export function activeStreakDays(
+  profile: TrainingProfile,
+  now = new Date()
+): number {
+  if (profile.streakDays <= 0 || !profile.lastFullCompletionDate) return 0;
+  const today = todayDateKey(now);
+  const yest = yesterdayDateKey(now);
+  return profile.lastFullCompletionDate === today ||
+    profile.lastFullCompletionDate === yest
+    ? profile.streakDays
+    : 0;
+}
+
+function pruneManualDates(
+  map: Record<string, string[]>,
+  now = new Date()
+): Record<string, string[]> {
+  const cutoff = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 14);
+  const cutoffKey = todayDateKey(cutoff);
+  const out: Record<string, string[]> = {};
+  for (const [k, v] of Object.entries(map)) {
+    if (k >= cutoffKey) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function lessonTaskForTrack(
   track: TrackId,
-  completedSlugs: ReadonlySet<string>
-): { slug: string; title: string; href: string; allDone: boolean } {
+  completedSlugs: ReadonlySet<string>,
+  completedLessons: Readonly<Record<string, string>> | undefined,
+  dateKey: string
+): { slug: string; title: string; href: string; allDone: boolean; doneToday: boolean } {
   const lessons = getLessonsByTrack(track);
+  if (completedLessons) {
+    const doneToday = lessons.find((l) => {
+      const ts = completedLessons[l.slug];
+      if (!ts) return false;
+      const dt = new Date(ts);
+      return Number.isFinite(dt.getTime()) && todayDateKey(dt) === dateKey;
+    });
+    if (doneToday) {
+      return {
+        slug: doneToday.slug,
+        title: doneToday.title,
+        href: `/learn/${doneToday.track}/${doneToday.slug}`,
+        allDone: lessons.every((l) => completedSlugs.has(l.slug)),
+        doneToday: true,
+      };
+    }
+  }
   const next = lessons.find((l) => !completedSlugs.has(l.slug));
   if (!next) {
     const first = lessons[0];
@@ -160,6 +208,7 @@ function nextLessonForTrack(
       title: `Review ${first.title}`,
       href: `/learn/${first.track}/${first.slug}`,
       allDone: true,
+      doneToday: false,
     };
   }
   return {
@@ -167,6 +216,7 @@ function nextLessonForTrack(
     title: next.title,
     href: `/learn/${next.track}/${next.slug}`,
     allDone: false,
+    doneToday: false,
   };
 }
 
@@ -190,20 +240,35 @@ export function buildDailyPlan(
   const handsDone = ctx.todayHands >= handTarget;
 
   if (profile.skillLevel === "beginner") {
-    const lesson = nextLessonForTrack("fundamentals", ctx.completedLessonSlugs);
+    const lesson = lessonTaskForTrack(
+      "fundamentals",
+      ctx.completedLessonSlugs,
+      ctx.completedLessons,
+      dateKey
+    );
     return [
       {
         id: `beg-lesson-${lesson.slug}`,
-        title: lesson.allDone ? "Revisit Fundamentals Lesson" : lesson.title,
+        title: lesson.doneToday
+          ? lesson.title
+          : lesson.allDone
+            ? "Revisit Fundamentals Lesson"
+            : lesson.title,
         subtitle: "Interactive fundamentals lesson with live engine widget",
         category: "lesson",
         href: lesson.href,
-        ctaLabel: lesson.allDone ? "Review" : "Read",
-        completed: lesson.allDone
-          ? manualDone.has(`beg-lesson-${lesson.slug}`)
-          : ctx.completedLessonSlugs.has(lesson.slug),
-        autoTracked: !lesson.allDone,
-        progressText: lesson.allDone ? "Track complete" : "Fundamentals",
+        ctaLabel: lesson.doneToday || lesson.allDone ? "Review" : "Read",
+        completed: lesson.doneToday
+          ? true
+          : lesson.allDone
+            ? manualDone.has(`beg-lesson-${lesson.slug}`)
+            : false,
+        autoTracked: !lesson.allDone || lesson.doneToday,
+        progressText: lesson.doneToday
+          ? "Completed today"
+          : lesson.allDone
+            ? "Track complete"
+            : "Fundamentals",
       },
       {
         id: "beg-play-guided",
@@ -240,20 +305,35 @@ export function buildDailyPlan(
   }
 
   if (profile.skillLevel === "intermediate") {
-    const lesson = nextLessonForTrack("strategy", ctx.completedLessonSlugs);
+    const lesson = lessonTaskForTrack(
+      "strategy",
+      ctx.completedLessonSlugs,
+      ctx.completedLessons,
+      dateKey
+    );
     return [
       {
         id: `int-lesson-${lesson.slug}`,
-        title: lesson.allDone ? "Revisit Core Strategy Lesson" : lesson.title,
+        title: lesson.doneToday
+          ? lesson.title
+          : lesson.allDone
+            ? "Revisit Core Strategy Lesson"
+            : lesson.title,
         subtitle: "Core strategy concept with live simulator examples",
         category: "lesson",
         href: lesson.href,
-        ctaLabel: lesson.allDone ? "Review" : "Read",
-        completed: lesson.allDone
-          ? manualDone.has(`int-lesson-${lesson.slug}`)
-          : ctx.completedLessonSlugs.has(lesson.slug),
-        autoTracked: !lesson.allDone,
-        progressText: lesson.allDone ? "Track complete" : "Core Strategy",
+        ctaLabel: lesson.doneToday || lesson.allDone ? "Review" : "Read",
+        completed: lesson.doneToday
+          ? true
+          : lesson.allDone
+            ? manualDone.has(`int-lesson-${lesson.slug}`)
+            : false,
+        autoTracked: !lesson.allDone || lesson.doneToday,
+        progressText: lesson.doneToday
+          ? "Completed today"
+          : lesson.allDone
+            ? "Track complete"
+            : "Core Strategy",
       },
       {
         id: "int-play-after",
@@ -290,20 +370,35 @@ export function buildDailyPlan(
   }
 
   if (profile.skillLevel === "advanced") {
-    const lesson = nextLessonForTrack("gto-math", ctx.completedLessonSlugs);
+    const lesson = lessonTaskForTrack(
+      "gto-math",
+      ctx.completedLessonSlugs,
+      ctx.completedLessons,
+      dateKey
+    );
     return [
       {
         id: `adv-lesson-${lesson.slug}`,
-        title: lesson.allDone ? "Revisit EV/GTO Theory Lesson" : lesson.title,
+        title: lesson.doneToday
+          ? lesson.title
+          : lesson.allDone
+            ? "Revisit EV/GTO Theory Lesson"
+            : lesson.title,
         subtitle: "Deep-dive MDF, realization, alpha & geometric sizing",
         category: "lesson",
         href: lesson.href,
-        ctaLabel: lesson.allDone ? "Review" : "Read",
-        completed: lesson.allDone
-          ? manualDone.has(`adv-lesson-${lesson.slug}`)
-          : ctx.completedLessonSlugs.has(lesson.slug),
-        autoTracked: !lesson.allDone,
-        progressText: lesson.allDone ? "Track complete" : "EV/GTO Theory",
+        ctaLabel: lesson.doneToday || lesson.allDone ? "Review" : "Read",
+        completed: lesson.doneToday
+          ? true
+          : lesson.allDone
+            ? manualDone.has(`adv-lesson-${lesson.slug}`)
+            : false,
+        autoTracked: !lesson.allDone || lesson.doneToday,
+        progressText: lesson.doneToday
+          ? "Completed today"
+          : lesson.allDone
+            ? "Track complete"
+            : "EV/GTO Theory",
       },
       {
         id: "adv-play-gto",
@@ -402,72 +497,81 @@ export function useTrainingProfile() {
     setLoaded(true);
   }, []);
 
-  const persist = useCallback((next: TrainingProfile) => {
-    setProfile(next);
-    writeProfile(next);
-  }, []);
+  const updateProfile = useCallback(
+    (updater: (prev: TrainingProfile) => TrainingProfile) => {
+      setProfile((prev) => {
+        const next = updater(prev);
+        if (next === prev) return prev;
+        writeProfile(next);
+        return next;
+      });
+    },
+    []
+  );
 
   const saveOnboarding = useCallback(
     (skillLevel: SkillLevel, dailyMinutes: DailyMinutes) => {
-      const next: TrainingProfile = {
-        ...profile,
+      updateProfile((prev) => ({
+        ...prev,
         skillLevel,
         dailyMinutes,
         completedOnboarding: true,
-        createdAt: profile.createdAt || Date.now(),
-      };
-      persist(next);
+        createdAt: prev.createdAt || Date.now(),
+      }));
     },
-    [persist, profile]
+    [updateProfile]
   );
 
   const skipOnboarding = useCallback(() => {
-    const next: TrainingProfile = {
-      ...profile,
+    updateProfile((prev) => ({
+      ...prev,
       completedOnboarding: true,
-      createdAt: profile.createdAt || Date.now(),
-    };
-    persist(next);
-  }, [persist, profile]);
+      createdAt: prev.createdAt || Date.now(),
+    }));
+  }, [updateProfile]);
 
   const toggleManualTask = useCallback(
     (taskId: string) => {
       const key = todayDateKey();
-      const curList = profile.manualDoneByDate[key] ?? [];
-      const set = new Set(curList);
-      if (set.has(taskId)) {
-        set.delete(taskId);
-      } else {
-        set.add(taskId);
-      }
-      const next: TrainingProfile = {
-        ...profile,
-        manualDoneByDate: {
-          ...profile.manualDoneByDate,
-          [key]: Array.from(set),
-        },
-      };
-      persist(next);
+      updateProfile((prev) => {
+        const pruned = pruneManualDates(prev.manualDoneByDate);
+        const curList = pruned[key] ?? [];
+        const set = new Set(curList);
+        if (set.has(taskId)) {
+          set.delete(taskId);
+        } else {
+          set.add(taskId);
+        }
+        return {
+          ...prev,
+          manualDoneByDate: {
+            ...pruned,
+            [key]: Array.from(set),
+          },
+        };
+      });
     },
-    [persist, profile]
+    [updateProfile]
   );
 
   const recordFullDayComplete = useCallback(() => {
     const today = todayDateKey();
-    if (profile.lastFullCompletionDate === today) return;
     const yest = yesterdayDateKey();
-    const nextStreak =
-      profile.lastFullCompletionDate === yest ? profile.streakDays + 1 : 1;
-    persist({
-      ...profile,
-      streakDays: nextStreak,
-      lastFullCompletionDate: today,
+    updateProfile((prev) => {
+      if (prev.lastFullCompletionDate === today) return prev;
+      const nextStreak =
+        prev.lastFullCompletionDate === yest ? prev.streakDays + 1 : 1;
+      return {
+        ...prev,
+        streakDays: nextStreak,
+        lastFullCompletionDate: today,
+      };
     });
-  }, [persist, profile]);
+  }, [updateProfile]);
 
   const resetOnboarding = useCallback(() => {
-    persist({ ...profile, completedOnboarding: false });
-  }, [persist, profile]);
+    updateProfile((prev) => ({ ...prev, completedOnboarding: false }));
+  }, [updateProfile]);
 
   return {
     loaded,

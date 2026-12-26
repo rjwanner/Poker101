@@ -16,6 +16,7 @@ import {
   importBackupJson,
   loadAllDecisions,
   loadAllHands,
+  loadSavedRanges,
   triggerFileDownload,
   type StoredDecisionRecord,
   type StoredHandRecord,
@@ -81,6 +82,7 @@ export function StatsDashboard() {
   const [gradeFilter, setGradeFilter] = useState<GradeFilter>("ALL");
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [visibleCount, setVisibleCount] = useState(50);
   const [confirmReset, setConfirmReset] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -164,7 +166,24 @@ export function StatsDashboard() {
 
     const vpip = n === 0 ? 0 : (vpipHands / n) * 100;
     const pfr = n === 0 ? 0 : (pfrHands / n) * 100;
-    const af = calls === 0 ? aggActions : aggActions / calls;
+    const postflopTotal = aggActions + calls;
+    const afVal = calls === 0 ? aggActions : aggActions / calls;
+    const afHero =
+      postflopTotal === 0
+        ? "—"
+        : calls === 0
+          ? "∞"
+          : afVal.toFixed(2);
+    const afNote =
+      postflopTotal === 0
+        ? "-"
+        : calls === 0
+          ? "Very aggressive"
+          : afVal < 1.5
+            ? "Passive"
+            : afVal > 4.0
+              ? "Very aggressive"
+              : "Solid";
     const ftb = facedBet === 0 ? 0 : (foldedBet / facedBet) * 100;
     const wtsd = sawFlop === 0 ? 0 : (wtsdCount / sawFlop) * 100;
 
@@ -188,9 +207,9 @@ export function StatsDashboard() {
       },
       {
         stat: "Agg Factor",
-        hero: af.toFixed(2),
+        hero: afHero,
         baseline: "2.0–3.5",
-        note: n === 0 ? "-" : af < 1.5 ? "Passive" : af > 4.0 ? "Very aggressive" : "Solid",
+        note: afNote,
       },
       {
         stat: "Fold to Bet",
@@ -251,8 +270,17 @@ export function StatsDashboard() {
       });
   }, [scopedDecisions, positionFilter, gradeFilter, search]);
 
+  useEffect(() => {
+    setVisibleCount(50);
+  }, [timeRange, positionFilter, gradeFilter, search]);
+
+  const visibleDecisions = useMemo(
+    () => filteredDecisions.slice(0, visibleCount),
+    [filteredDecisions, visibleCount]
+  );
+
   const selectedDecision = selectedId
-    ? scopedDecisions.find((d) => d.id === selectedId) ?? null
+    ? filteredDecisions.find((d) => d.id === selectedId) ?? null
     : null;
 
   const handleExportCsv = () => {
@@ -261,15 +289,16 @@ export function StatsDashboard() {
     setNotice(`Exported ${decisions.length} decisions to holdem_decisions.csv.`);
   };
 
-  const handleExportJson = () => {
-    const json = exportBackupJson(hands, decisions);
+  const handleExportJson = async () => {
+    const ranges = await loadSavedRanges();
+    const json = exportBackupJson(hands, decisions, ranges);
     triggerFileDownload(
       "holdem_session_backup.json",
       json,
       "application/json;charset=utf-8"
     );
     setNotice(
-      `Exported ${hands.length} hands and ${decisions.length} decisions to JSON.`
+      `Exported ${hands.length} hands, ${decisions.length} decisions, and ${ranges.length} ranges to JSON.`
     );
   };
 
@@ -459,7 +488,10 @@ export function StatsDashboard() {
           },
           {
             label: "Accuracy",
-            value: `${tracker.accuracyPct().toFixed(1)}%`,
+            value:
+              scopedDecisions.length > 0
+                ? `${tracker.accuracyPct().toFixed(1)}%`
+                : "—",
             cls: "text-[var(--accent)]",
             accent: "border-t-[var(--accent)]",
           },
@@ -935,7 +967,7 @@ export function StatsDashboard() {
                 : "No decisions match the current filter."}
             </div>
           ) : (
-            filteredDecisions.map((d) => (
+            visibleDecisions.map((d) => (
               <button
                 key={d.id}
                 type="button"
@@ -1014,7 +1046,7 @@ export function StatsDashboard() {
                   </td>
                 </tr>
               ) : (
-                filteredDecisions.map((d) => (
+                visibleDecisions.map((d) => (
                   <tr
                     key={d.id}
                     onClick={() =>
@@ -1059,6 +1091,18 @@ export function StatsDashboard() {
             </tbody>
           </table>
         </div>
+
+        {filteredDecisions.length > visibleCount && (
+          <div className="flex justify-center">
+            <button
+              type="button"
+              onClick={() => setVisibleCount((c) => c + 50)}
+              className="rounded-lg border border-[var(--border)] bg-[var(--panel-alt)] px-4 py-1.5 text-xs font-semibold text-[var(--text)] hover:border-[var(--accent)]"
+            >
+              Show 50 more ({filteredDecisions.length - visibleCount} remaining)
+            </button>
+          </div>
+        )}
 
         {/* Selected Decision Detail Drawer */}
         {selectedDecision && (
@@ -1150,7 +1194,7 @@ export function StatsDashboard() {
             </button>
             <button
               type="button"
-              onClick={handleExportJson}
+              onClick={() => void handleExportJson()}
               className="rounded-lg border border-[var(--border)] bg-[var(--panel-alt)] px-3 py-1.5 text-xs font-medium text-[var(--text)] hover:border-[var(--accent)]"
             >
               Export JSON
@@ -1160,7 +1204,7 @@ export function StatsDashboard() {
               onClick={handleExportCsv}
               className="rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#2c86d6]"
             >
-              Export Decisions CSV
+              {timeRange === "ALL" ? "Export Decisions CSV" : "Export All CSV"}
             </button>
           </div>
         </div>

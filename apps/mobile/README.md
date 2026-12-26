@@ -58,4 +58,4 @@ Once you enroll in the Apple Developer Program (\$99/year):
    - `ASC_KEY_BASE64`
 3. If using optional Supabase Cloud Sync, add **`holdemlab://auth-callback`** under **Supabase → Authentication → URL Configuration → Redirect URLs**.
    - Note: Google/GitHub OAuth buttons are automatically hidden on iOS to comply with Apple Guideline 4.8. Before public App Store submission with accounts enabled, also implement **In-App Account Deletion** (Apple Guideline 5.1.1(v)).
-4. Run **Actions → Build iOS App → Run workflow** with **mode = `testflight`** (or push a tag matching `ios-v*`).
+4. Run **Actions → Build iOS App → Run workflow** with **mode = `testflight`**. (Pushing a tag matching `ios-v*` builds an unsigned sideload `.ipa` artifact automatically.)

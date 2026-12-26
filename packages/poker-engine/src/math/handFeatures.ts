@@ -1,5 +1,5 @@
 import { Card } from "../core/card";
-import { evaluateMask, HandEvaluator } from "../core/handEvaluator";
+import { evaluateMask, HandEvaluator, straightHigh } from "../core/handEvaluator";
 import { bitCountMask, maskRanks, POP13 } from "../core/mask";
 import { BoardTextureAnalyzer } from "./boardTexture";
 
@@ -48,12 +48,14 @@ export const HandFeaturesAnalyzer = {
       holeCards,
       boardLo,
       boardHi,
+      boardCount,
       value,
       boardValue
     );
 
     let fd = false;
     let nfd = false;
+    let fdSuit = -1;
     let oesd = false;
     let gut = false;
     let outRanks = 0;
@@ -78,6 +80,7 @@ export const HandFeaturesAnalyzer = {
                 : (boardHi >>> 13) & 0x1fff;
         if (hs !== 0 && POP13[hs] + POP13[bs] === 4 && cat < HandEvaluator.FLUSH) {
           fd = true;
+          fdSuit = s;
           const missing = ~(hs | bs) & 0x1fff;
           const nut = 31 - Math.clz32(missing);
           const highestNotOnBoard = 31 - Math.clz32(~bs & 0x1fff);
@@ -86,18 +89,13 @@ export const HandFeaturesAnalyzer = {
       }
       const all = maskRanks(holeLo | boardLo, holeHi | boardHi);
       const br = maskRanks(boardLo, boardHi);
-      if (
-        !BoardTextureAnalyzer.hasStraight(all) &&
-        cat < HandEvaluator.STRAIGHT
-      ) {
+      if (cat < HandEvaluator.STRAIGHT) {
         for (let r = 0; r < 13; r++) {
           if ((all & (1 << r)) !== 0) {
             continue;
           }
-          if (
-            BoardTextureAnalyzer.hasStraight(all | (1 << r)) &&
-            !BoardTextureAnalyzer.hasStraight(br | (1 << r))
-          ) {
+          const bit = 1 << r;
+          if (straightHigh(all | bit) > straightHigh(br | bit)) {
             outRanks++;
           }
         }
@@ -115,7 +113,12 @@ export const HandFeaturesAnalyzer = {
 
     let outs = (fd ? 9 : 0) + 4 * outRanks - (fd ? outRanks : 0);
     if (overs && boardCount < 5) {
-      outs += 6;
+      let overcardOuts = 6;
+      if (fd && fdSuit >= 0) {
+        if (holeCards[0].suit !== fdSuit) overcardOuts--;
+        if (holeCards[1].suit !== fdSuit) overcardOuts--;
+      }
+      outs += Math.max(0, overcardOuts);
     }
 
     const draws: string[] = [];
@@ -167,11 +170,12 @@ function describeMade(
   hole: Card[],
   boardLo: number,
   boardHi: number,
+  boardCount: number,
   value: number,
   boardValue: number
 ): string {
   const cat = HandEvaluator.category(value);
-  if (value === boardValue) {
+  if (boardCount === 5 && value === boardValue) {
     return `${HandEvaluator.describe(value)} (playing the board)`;
   }
   const boardRanks = maskRanks(boardLo, boardHi);
@@ -201,7 +205,13 @@ function describeMade(
         const idx = distinct.indexOf(p);
         const kicker = p === h1 ? h2 : h1;
         const which =
-          idx === 0 ? "Top pair" : idx === 1 ? "Second pair" : "Bottom pair";
+          idx === 0
+            ? "Top pair"
+            : idx === 1
+              ? "Second pair"
+              : idx === 2 && distinct.length >= 4
+                ? "Third pair"
+                : "Bottom pair";
         if (idx === 0) {
           let bestKicker = 12;
           while (

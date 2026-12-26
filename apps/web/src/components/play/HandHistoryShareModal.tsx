@@ -28,7 +28,10 @@ export function HandHistoryShareModal({
   const [feedback, setFeedback] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!open || !data) return;
+    if (!open || !data) {
+      setPngUrl("");
+      return;
+    }
     const url = renderHandHistoryPng(data, {
       fourColorDeck,
       showArchetypes,
@@ -63,6 +66,11 @@ export function HandHistoryShareModal({
           ? "Share sheet opened!"
           : `Saved holdemlab_hand_${data.handNumber}.png`
       );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!/abort|cancel/i.test(msg)) {
+        setFeedback("Could not share screenshot. Please try again.");
+      }
     } finally {
       setSharing(false);
     }

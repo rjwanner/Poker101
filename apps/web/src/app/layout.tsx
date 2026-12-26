@@ -9,8 +9,6 @@ import "./globals.css";
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
   viewportFit: "cover",
   themeColor: "#0e1217",
 };
@@ -91,7 +89,7 @@ export default function RootLayout({
         <PreferencesProvider>
           <IosShellInit />
           <Navbar />
-          <div className="min-w-0 flex-1 pb-[calc(3.75rem+env(safe-area-inset-bottom))] md:pb-0">
+          <div className="min-w-0 flex-1 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pb-[calc(3.75rem+env(safe-area-inset-bottom))] md:pb-0">
             {children}
           </div>
           <Footer />

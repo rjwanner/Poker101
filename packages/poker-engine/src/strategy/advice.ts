@@ -17,6 +17,8 @@ export interface SerializedOppSnapshot {
   readonly foldToBetEst: number;
   readonly afEst: number;
   readonly handsObserved: number;
+  readonly stackChips?: number;
+  readonly allIn?: boolean;
 }
 
 export interface SerializedPreflopRec {
@@ -56,6 +58,9 @@ export interface DecisionSnapshot {
   readonly maxOppStreetCapChips?: number;
   readonly legal: LegalActions;
   readonly effectiveRemainingStack: number;
+  readonly heroStackChips?: number;
+  readonly heroRangeWeights?: readonly number[];
+  readonly aggressorSeat?: number;
   readonly bigBlind: number;
   readonly opponents: readonly SerializedOppSnapshot[];
   readonly preflopRec: SerializedPreflopRec | null;

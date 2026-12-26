@@ -218,7 +218,7 @@ export function PokerTableView({
     <div className="no-callout relative w-full overflow-hidden rounded-2xl border border-[var(--border)] bg-[#0b0f14] p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] sm:p-4">
       {/* Floating Post-Action Grade Toast */}
       {gradeToast && (
-        <div className="pointer-events-none absolute inset-x-0 top-2.5 z-30 flex justify-center px-2 sm:top-3">
+        <div className="pointer-events-none absolute inset-x-0 bottom-2.5 z-30 flex justify-center px-2 sm:bottom-3">
           <div
             className={`animate-toast-in pointer-events-auto flex max-w-[94%] items-center gap-2 rounded-2xl border px-3 py-1.5 text-[11px] font-bold shadow-[0_8px_24px_rgba(0,0,0,0.55)] backdrop-blur-md sm:text-xs ${toastToneClass(
               gradeToast.grade
@@ -275,7 +275,11 @@ export function PokerTableView({
         </div>
       )}
 
-      <div className="relative mx-auto aspect-[4/4.6] max-h-[56dvh] min-h-[370px] w-full max-w-[900px] sm:aspect-[16/10] sm:max-h-none sm:min-h-[350px]">
+      <div
+        className={`relative mx-auto aspect-[4/4.6] max-h-[58dvh] w-full max-w-[900px] sm:aspect-[16/10] sm:max-h-none sm:min-h-[350px] ${
+          compact ? "min-h-[410px]" : "min-h-[370px]"
+        }`}
+      >
         {/* Outer shadow & wooden rail */}
         <div
           className="absolute inset-x-[3%] inset-y-[5%] rounded-[999px] shadow-[0_22px_50px_rgba(0,0,0,0.72),0_0_0_1px_rgba(255,255,255,0.06)] sm:inset-x-[4%] sm:inset-y-[6%]"

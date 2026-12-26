@@ -39,7 +39,7 @@ export class HandSpec {
     if (!t) {
       throw new Error("Empty hand/range");
     }
-    const compact = t.replace(/[\s,]/g, "");
+    const compact = t.replace(/[\s,]/g, "").replace(/10/g, "T");
     if (
       compact.length === 4 &&
       "cdhsCDHS".includes(compact[1]) &&

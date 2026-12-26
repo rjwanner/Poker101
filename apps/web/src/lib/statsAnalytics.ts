@@ -18,14 +18,13 @@ const MS_PER_DAY = 86_400_000;
 export function getTimeRangeCutoff(range: TimeRange, nowMs = Date.now()): number {
   if (range === "ALL") return 0;
   const d = new Date(nowMs);
-  const localMidnight = new Date(
-    d.getFullYear(),
-    d.getMonth(),
-    d.getDate()
-  ).getTime();
-  if (range === "TODAY") return localMidnight;
-  if (range === "7D") return localMidnight - 6 * MS_PER_DAY;
-  return localMidnight - 29 * MS_PER_DAY;
+  if (range === "TODAY") {
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  }
+  if (range === "7D") {
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate() - 6).getTime();
+  }
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() - 29).getTime();
 }
 
 export function filterByTimeRange<T extends { timestamp: number }>(

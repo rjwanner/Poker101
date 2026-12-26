@@ -287,15 +287,16 @@ function PositionMapWidget() {
 }
 
 const DRAW_PRESETS = [
-  { label: "Nut Flush Draw", hole: ["As", "Ts"], board: ["9s", "8s", "2c"] },
-  { label: "OESD", hole: ["Jh", "Th"], board: ["9c", "8d", "2s"] },
-  { label: "Combo (FD + OESD)", hole: ["Js", "Ts"], board: ["9s", "8s", "2d"] },
+  { label: "Nut Flush Draw", hole: ["As", "7s"], board: ["Ks", "8s", "2c"] },
+  { label: "OESD", hole: ["Jh", "Th"], board: ["Kc", "9d", "8s"] },
+  { label: "Combo (FD + OESD)", hole: ["Js", "Ts"], board: ["Kd", "9s", "8s"] },
   { label: "Gutshot", hole: ["As", "Qd"], board: ["Kc", "Jd", "2h"] },
 ] as const;
 
 function DrawOddsSandboxWidget() {
   const [idx, setIdx] = useState(0);
   const [betPct, setBetPct] = useState(50);
+  const [twoCards, setTwoCards] = useState(false);
   const preset = DRAW_PRESETS[idx];
 
   const hm = Card.maskOf(preset.hole.map((c) => Card.parse(c)));
@@ -303,27 +304,50 @@ function DrawOddsSandboxWidget() {
   const feat = HandFeaturesAnalyzer.analyze(hm.lo, hm.hi, bm.lo, bm.hi);
   const exact2 = EvMath.hitProbability(feat.outs, 47, 2);
   const exact1 = EvMath.hitProbability(feat.outs, 47, 1);
+  const activeHit = twoCards ? exact2 : exact1;
   const bet = betPct / 100;
   const reqEq = EvMath.requiredEquity(bet, 1 + bet);
-  const profitable = exact2 >= reqEq;
+  const profitable = activeHit >= reqEq;
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap gap-1.5">
-        {DRAW_PRESETS.map((p, i) => (
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-1.5">
+          {DRAW_PRESETS.map((p, i) => (
+            <button
+              key={p.label}
+              type="button"
+              onClick={() => setIdx(i)}
+              className={`rounded border px-2.5 py-1 text-xs font-medium ${
+                idx === i
+                  ? "border-[var(--accent)] bg-[var(--accent)]/20 text-[var(--accent)]"
+                  : "border-[var(--border)] bg-[var(--panel-alt)] text-[var(--text-muted)] hover:text-white"
+              }`}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+        <div className="inline-flex rounded border border-[var(--border)] bg-[var(--bg)] p-0.5 text-[11px]">
           <button
-            key={p.label}
             type="button"
-            onClick={() => setIdx(i)}
-            className={`rounded border px-2.5 py-1 text-xs font-medium ${
-              idx === i
-                ? "border-[var(--accent)] bg-[var(--accent)]/20 text-[var(--accent)]"
-                : "border-[var(--border)] bg-[var(--panel-alt)] text-[var(--text-muted)] hover:text-white"
+            onClick={() => setTwoCards(false)}
+            className={`rounded px-2 py-0.5 font-medium ${
+              !twoCards ? "bg-[var(--accent)] text-white" : "text-[var(--text-muted)]"
             }`}
           >
-            {p.label}
+            1 Card (Turn)
           </button>
-        ))}
+          <button
+            type="button"
+            onClick={() => setTwoCards(true)}
+            className={`rounded px-2 py-0.5 font-medium ${
+              twoCards ? "bg-[var(--accent)] text-white" : "text-[var(--text-muted)]"
+            }`}
+          >
+            2 Cards (All-In)
+          </button>
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-6 rounded-lg border border-[var(--border)] bg-[var(--bg)]/60 p-4">
@@ -354,7 +378,8 @@ function DrawOddsSandboxWidget() {
               profitable ? "text-[var(--green)]" : "text-[var(--red)]"
             }`}
           >
-            Need {(reqEq * 100).toFixed(1)}% — {profitable ? "Draw Covers Odds" : "Needs Implied Odds"}
+            Need {(reqEq * 100).toFixed(1)}% vs {(activeHit * 100).toFixed(1)}% —{" "}
+            {profitable ? "Draw Covers Odds" : "Needs Implied Odds"}
           </span>
         </div>
         <input
@@ -756,7 +781,7 @@ function BluffRatioWidget() {
 }
 
 const BLOCKER_HANDS = [
-  { label: "As5s (Blocks AA, AK, Nut Flush)", cards: ["As", "5s"] },
+  { label: "As5s (Blocks AA, AK, Nut Flush Draws)", cards: ["As", "5s"] },
   { label: "AhKd (Blocks AA, KK, AK)", cards: ["Ah", "Kd"] },
   { label: "KcQc (Blocks KK, AK)", cards: ["Kc", "Qc"] },
   { label: "7d6d (No Key Blockers)", cards: ["7d", "6d"] },
@@ -765,7 +790,7 @@ const BLOCKER_HANDS = [
 function BlockerDemoWidget() {
   const [idx, setIdx] = useState(0);
   const board = ["Ks", "9s", "2d"];
-  const targetRange = useMemo(() => Range.parse("AA, KK, AK, AQs+"), []);
+  const targetRange = useMemo(() => Range.parse("AA, KK, AK, AQs"), []);
   const bm = Card.maskOf(board.map((c) => Card.parse(c)));
   const boardOnlyCombos = targetRange.without(bm.lo, bm.hi).combos();
 

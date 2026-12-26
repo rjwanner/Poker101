@@ -42,7 +42,7 @@ export class Range {
   }
 
   multiply(combo: number, factor: number): void {
-    this.w[combo] *= factor;
+    this.w[combo] = Math.max(0, Math.min(1, this.w[combo] * factor));
   }
 
   setClass(cls: number, weight: number): void {
@@ -152,14 +152,19 @@ export class Range {
       let weight = 1.0;
       const colon = tok.indexOf(":");
       if (colon >= 0) {
-        const wt = tok.slice(colon + 1).replace(/%/g, "");
+        const rawWt = tok.slice(colon + 1);
+        const hasPercent = rawWt.includes("%");
+        const wt = rawWt.replace(/%/g, "").trim();
         weight = Number.parseFloat(wt);
-        if (Number.isNaN(weight)) {
+        if (!Number.isFinite(weight) || weight < 0) {
           throw new Error(`Invalid weight in token: ${tok}`);
         }
-        if (weight > 1) {
+        if (hasPercent) {
+          weight /= 100.0;
+        } else if (weight > 1) {
           weight /= 100.0;
         }
+        weight = Math.max(0, Math.min(1, weight));
         tok = tok.slice(0, colon);
       }
       applyToken(r, tok, weight);
@@ -178,24 +183,59 @@ export class Range {
       }
       const a = parts[0];
       const b = parts[1];
-      const a1 = Card.parseRank(a[0]);
-      const a2 = Card.parseRank(a[1]);
-      const b1 = Card.parseRank(b[0]);
-      const b2 = Card.parseRank(b[1]);
-      if (a1 === a2 && b1 === b2) {
-        for (let r = Math.min(a1, b1); r <= Math.max(a1, b1); r++) {
+      if (a.length < 2 || a.length > 3 || b.length < 2 || b.length > 3) {
+        throw new Error(`Bad range token: ${token}`);
+      }
+      const ra1 = Card.parseRank(a[0]);
+      const ra2 = Card.parseRank(a[1]);
+      const rb1 = Card.parseRank(b[0]);
+      const rb2 = Card.parseRank(b[1]);
+      const aHi = Math.max(ra1, ra2);
+      const aLo = Math.min(ra1, ra2);
+      const bHi = Math.max(rb1, rb2);
+      const bLo = Math.min(rb1, rb2);
+      if (aHi === aLo && bHi === bLo) {
+        if (a.length !== 2 || b.length !== 2) {
+          throw new Error(`Bad pair range token: ${token}`);
+        }
+        for (let r = Math.min(aHi, bHi); r <= Math.max(aHi, bHi); r++) {
           out.push(pairClass(r));
         }
         return out;
       }
-      if (a1 !== b1) {
-        throw new Error(`Range endpoints must share a high card: ${token}`);
+      if (aHi === aLo || bHi === bLo) {
+        throw new Error(`Range endpoints must both be pairs or both non-pairs: ${token}`);
       }
-      const type = a.length > 2 ? a[2] : "B";
-      for (let k = Math.min(a2, b2); k <= Math.max(a2, b2); k++) {
-        addNonPair(out, a1, k, type);
+      const typeA = a.length === 3 ? a[2] : "B";
+      const typeB = b.length === 3 ? b[2] : "B";
+      if (
+        (typeA !== "S" && typeA !== "O" && typeA !== "B") ||
+        (typeB !== "S" && typeB !== "O" && typeB !== "B")
+      ) {
+        throw new Error(`Bad suitedness in token: ${token}`);
       }
-      return out;
+      if (typeA !== typeB) {
+        throw new Error(`Range endpoints must share suitedness: ${token}`);
+      }
+      if (aHi === bHi) {
+        const loStart = Math.min(aLo, bLo);
+        const loEnd = Math.min(aHi - 1, Math.max(aLo, bLo));
+        for (let k = loStart; k <= loEnd; k++) {
+          addNonPair(out, aHi, k, typeA);
+        }
+        return out;
+      }
+      // Diagonal connector/gapper range, e.g. "87s-54s" or "T9o-76o"
+      if (aHi - aLo === bHi - bLo) {
+        const gap = aHi - aLo;
+        const hiStart = Math.min(aHi, bHi);
+        const hiEnd = Math.max(aHi, bHi);
+        for (let hi = hiStart; hi <= hiEnd; hi++) {
+          addNonPair(out, hi, hi - gap, typeA);
+        }
+        return out;
+      }
+      throw new Error(`Range endpoints must share a high card or gap: ${token}`);
     }
     const plus = t.endsWith("+");
     if (plus) {
@@ -311,8 +351,12 @@ function applyToken(r: Range, token: string, weight: number): void {
     return;
   }
   if (lower.endsWith("%")) {
-    const num = lower.replace("top", "").replace(/%/g, "").trim();
-    const pct = Number.parseFloat(num) / 100.0;
+    const num = lower.replace(/^top/, "").replace(/%/g, "").trim();
+    const pctNum = Number.parseFloat(num);
+    if (!Number.isFinite(pctNum) || pctNum < 0) {
+      throw new Error(`Invalid percentage token: ${token}`);
+    }
+    const pct = Math.max(0, Math.min(1, pctNum / 100.0));
     const top = HandStrength.top(pct);
     for (let i = 0; i < Combos.COUNT; i++) {
       const val = top.w[i] * weight;
@@ -322,14 +366,15 @@ function applyToken(r: Range, token: string, weight: number): void {
     }
     return;
   }
-  // Specific combo, e.g. "AhKh"
+  // Specific combo, e.g. "AhKh" or "As10s"
+  const normCombo = t.replace(/10/g, "T");
   if (
-    t.length === 4 &&
-    "cdhsCDHS".includes(t[1]) &&
-    "cdhsCDHS".includes(t[3])
+    normCombo.length === 4 &&
+    "cdhsCDHS".includes(normCombo[1]) &&
+    "cdhsCDHS".includes(normCombo[3])
   ) {
-    const a = Card.parse(t.slice(0, 2));
-    const b = Card.parse(t.slice(2, 4));
+    const a = Card.parse(normCombo.slice(0, 2));
+    const b = Card.parse(normCombo.slice(2, 4));
     if (a.equals(b)) {
       throw new Error(`Duplicate card in combo: ${t}`);
     }

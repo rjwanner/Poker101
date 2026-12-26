@@ -98,7 +98,13 @@ function openDb(): Promise<IDBDatabase> {
         ranges.createIndex("updatedAt", "updatedAt", { unique: false });
       }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onblocked = () =>
+      reject(new Error("IndexedDB upgrade blocked by another open tab."));
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
     req.onerror = () => reject(req.error ?? new Error("Failed to open IndexedDB"));
   });
 }
@@ -114,12 +120,32 @@ function withStore<T>(
         const tx = db.transaction(storeName, mode);
         const store = tx.objectStore(storeName);
         const req = fn(store);
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error ?? new Error("IndexedDB request failed"));
-        tx.oncomplete = () => db.close();
+        let result: T;
+        let failed = false;
+        req.onsuccess = () => {
+          result = req.result;
+        };
+        req.onerror = () => {
+          failed = true;
+          reject(req.error ?? new Error("IndexedDB request failed"));
+        };
+        tx.oncomplete = () => {
+          db.close();
+          if (!failed) resolve(result);
+        };
+        tx.onabort = () => {
+          db.close();
+          if (!failed) {
+            failed = true;
+            reject(tx.error ?? new Error("IndexedDB transaction aborted"));
+          }
+        };
         tx.onerror = () => {
           db.close();
-          reject(tx.error ?? new Error("IndexedDB transaction failed"));
+          if (!failed) {
+            failed = true;
+            reject(tx.error ?? new Error("IndexedDB transaction failed"));
+          }
         };
       })
   );
@@ -128,7 +154,8 @@ function withStore<T>(
 async function putBatch<T extends { id: string }>(
   storeName: string,
   rows: readonly T[],
-  fallbackMerge: (rows: readonly T[]) => void
+  fallbackMerge: (rows: readonly T[]) => void,
+  rethrowOnError = false
 ): Promise<void> {
   if (rows.length === 0) return;
   if (!hasIndexedDb()) {
@@ -147,12 +174,17 @@ async function putBatch<T extends { id: string }>(
         db.close();
         resolve();
       };
+      tx.onabort = () => {
+        db.close();
+        reject(tx.error ?? new Error(`Transaction aborted on ${storeName}`));
+      };
       tx.onerror = () => {
         db.close();
         reject(tx.error ?? new Error(`Failed batch upsert into ${storeName}`));
       };
     });
-  } catch {
+  } catch (err) {
+    if (rethrowOnError) throw err;
     fallbackMerge(rows);
   }
 }
@@ -248,37 +280,129 @@ export async function deleteSavedRange(id: string): Promise<void> {
   }
 }
 
-export async function upsertHands(hands: readonly StoredHandRecord[]): Promise<void> {
-  await putBatch(STORE_HANDS, hands, (rows) => {
+export async function upsertHands(
+  hands: readonly StoredHandRecord[],
+  rethrowOnError = false
+): Promise<void> {
+  if (hands.length === 0) return;
+  if (!hasIndexedDb()) {
     const map = new Map(memHands.map((h) => [h.id, h]));
-    for (const h of rows) map.set(h.id, h);
+    for (const h of hands) {
+      const prev = map.get(h.id);
+      map.set(h.id, prev?.position && !h.position ? { ...h, position: prev.position } : h);
+    }
     memHands = Array.from(map.values());
-  });
+    return;
+  }
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_HANDS, "readwrite");
+      const store = tx.objectStore(STORE_HANDS);
+      for (const h of hands) {
+        if (!h.position) {
+          const getReq = store.get(h.id);
+          getReq.onsuccess = () => {
+            const existing = getReq.result as StoredHandRecord | undefined;
+            store.put(
+              existing?.position ? { ...h, position: existing.position } : h
+            );
+          };
+        } else {
+          store.put(h);
+        }
+      }
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onabort = () => {
+        db.close();
+        reject(tx.error ?? new Error("Transaction aborted while saving hands"));
+      };
+      tx.onerror = () => {
+        db.close();
+        reject(tx.error ?? new Error("Failed batch upsert into hands"));
+      };
+    });
+  } catch (err) {
+    if (rethrowOnError) throw err;
+    const map = new Map(memHands.map((h) => [h.id, h]));
+    for (const h of hands) map.set(h.id, h);
+    memHands = Array.from(map.values());
+  }
 }
 
 export async function upsertDecisions(
-  decisions: readonly StoredDecisionRecord[]
+  decisions: readonly StoredDecisionRecord[],
+  rethrowOnError = false
 ): Promise<void> {
-  await putBatch(STORE_DECISIONS, decisions, (rows) => {
-    const map = new Map(memDecisions.map((d) => [d.id, d]));
-    for (const d of rows) map.set(d.id, d);
-    memDecisions = Array.from(map.values());
-  });
+  await putBatch(
+    STORE_DECISIONS,
+    decisions,
+    (rows) => {
+      const map = new Map(memDecisions.map((d) => [d.id, d]));
+      for (const d of rows) map.set(d.id, d);
+      memDecisions = Array.from(map.values());
+    },
+    rethrowOnError
+  );
 }
 
 export async function upsertSavedRanges(
-  ranges: readonly SavedRangeRecord[]
+  ranges: readonly SavedRangeRecord[],
+  rethrowOnError = false
 ): Promise<void> {
-  await putBatch(STORE_RANGES, ranges, (rows) => {
+  if (ranges.length === 0) return;
+  if (!hasIndexedDb()) {
     const map = new Map(memRanges.map((r) => [r.id, r]));
-    for (const r of rows) {
+    for (const r of ranges) {
       const existing = map.get(r.id);
       if (!existing || r.updatedAt >= existing.updatedAt) {
         map.set(r.id, r);
       }
     }
     memRanges = Array.from(map.values());
-  });
+    return;
+  }
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_RANGES, "readwrite");
+      const store = tx.objectStore(STORE_RANGES);
+      for (const r of ranges) {
+        const getReq = store.get(r.id);
+        getReq.onsuccess = () => {
+          const existing = getReq.result as SavedRangeRecord | undefined;
+          if (!existing || r.updatedAt >= existing.updatedAt) {
+            store.put(r);
+          }
+        };
+      }
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onabort = () => {
+        db.close();
+        reject(tx.error ?? new Error("Transaction aborted while saving ranges"));
+      };
+      tx.onerror = () => {
+        db.close();
+        reject(tx.error ?? new Error("Failed batch upsert into saved_ranges"));
+      };
+    });
+  } catch (err) {
+    if (rethrowOnError) throw err;
+    const map = new Map(memRanges.map((r) => [r.id, r]));
+    for (const r of ranges) {
+      const existing = map.get(r.id);
+      if (!existing || r.updatedAt >= existing.updatedAt) {
+        map.set(r.id, r);
+      }
+    }
+    memRanges = Array.from(map.values());
+  }
 }
 
 export async function loadAllHands(): Promise<StoredHandRecord[]> {
@@ -315,24 +439,24 @@ export async function clearSessionData(): Promise<void> {
   memHands = [];
   memDecisions = [];
   if (!hasIndexedDb()) return;
-  try {
-    const db = await openDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction([STORE_HANDS, STORE_DECISIONS], "readwrite");
-      tx.objectStore(STORE_HANDS).clear();
-      tx.objectStore(STORE_DECISIONS).clear();
-      tx.oncomplete = () => {
-        db.close();
-        resolve();
-      };
-      tx.onerror = () => {
-        db.close();
-        reject(tx.error ?? new Error("Failed to clear session stores"));
-      };
-    });
-  } catch {
-    // Already cleared in-memory fallback
-  }
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction([STORE_HANDS, STORE_DECISIONS], "readwrite");
+    tx.objectStore(STORE_HANDS).clear();
+    tx.objectStore(STORE_DECISIONS).clear();
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onabort = () => {
+      db.close();
+      reject(tx.error ?? new Error("Clear session transaction aborted"));
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error ?? new Error("Failed to clear session stores"));
+    };
+  });
 }
 
 export async function saveGameSettings(settings: GameSettings): Promise<void> {
@@ -386,29 +510,89 @@ export function exportBackupJson(
   return JSON.stringify(payload, null, 2);
 }
 
-function isValidHand(row: unknown): row is StoredHandRecord {
-  if (!row || typeof row !== "object") return false;
-  const r = row as Record<string, unknown>;
-  return (
-    typeof r.id === "string" &&
-    typeof r.timestamp === "number" &&
-    typeof r.handNumber === "number" &&
-    typeof r.netBb === "number" &&
-    typeof r.evNetBb === "number"
-  );
+const VALID_STREETS = new Set(["PREFLOP", "FLOP", "TURN", "RIVER"]);
+const VALID_GRADES = new Set([
+  "BEST",
+  "GOOD",
+  "INACCURACY",
+  "MISTAKE",
+  "BLUNDER",
+]);
+const MAX_BACKUP_BYTES = 25 * 1024 * 1024;
+
+function isFiniteNum(v: unknown): v is number {
+  return typeof v === "number" && Number.isFinite(v);
 }
 
-function isValidDecision(row: unknown): row is StoredDecisionRecord {
-  if (!row || typeof row !== "object") return false;
+function sanitizeHand(row: unknown): StoredHandRecord | null {
+  if (!row || typeof row !== "object") return null;
   const r = row as Record<string, unknown>;
-  return (
-    typeof r.id === "string" &&
-    typeof r.timestamp === "number" &&
-    typeof r.handNumber === "number" &&
-    typeof r.street === "string" &&
-    typeof r.grade === "string" &&
-    typeof r.evLossBb === "number"
-  );
+  if (
+    typeof r.id !== "string" ||
+    !r.id.trim() ||
+    !isFiniteNum(r.timestamp) ||
+    !isFiniteNum(r.handNumber) ||
+    !isFiniteNum(r.netBb) ||
+    !isFiniteNum(r.evNetBb)
+  ) {
+    return null;
+  }
+  return {
+    id: r.id,
+    timestamp: r.timestamp,
+    handNumber: r.handNumber,
+    position: typeof r.position === "string" && r.position && r.position !== "-" ? r.position : undefined,
+    netBb: r.netBb,
+    evNetBb: r.evNetBb,
+    vpip: Boolean(r.vpip),
+    pfr: Boolean(r.pfr),
+    sawFlop: Boolean(r.sawFlop),
+    wentToShowdown: Boolean(r.wentToShowdown),
+    wonAtShowdown: Boolean(r.wonAtShowdown),
+    facedPostflopBet: isFiniteNum(r.facedPostflopBet) ? Math.max(0, r.facedPostflopBet) : 0,
+    foldedToPostflopBet: isFiniteNum(r.foldedToPostflopBet) ? Math.max(0, r.foldedToPostflopBet) : 0,
+    postflopBetsRaises: isFiniteNum(r.postflopBetsRaises) ? Math.max(0, r.postflopBetsRaises) : 0,
+    postflopCalls: isFiniteNum(r.postflopCalls) ? Math.max(0, r.postflopCalls) : 0,
+  };
+}
+
+function sanitizeDecision(row: unknown): StoredDecisionRecord | null {
+  if (!row || typeof row !== "object") return null;
+  const r = row as Record<string, unknown>;
+  if (
+    typeof r.id !== "string" ||
+    !r.id.trim() ||
+    !isFiniteNum(r.timestamp) ||
+    !isFiniteNum(r.handNumber) ||
+    typeof r.street !== "string" ||
+    !VALID_STREETS.has(r.street) ||
+    typeof r.grade !== "string" ||
+    !VALID_GRADES.has(r.grade) ||
+    !isFiniteNum(r.evLossBb)
+  ) {
+    return null;
+  }
+  return {
+    id: r.id,
+    timestamp: r.timestamp,
+    handNumber: r.handNumber,
+    street: r.street as StoredDecisionRecord["street"],
+    position: typeof r.position === "string" ? r.position : "-",
+    holeText: typeof r.holeText === "string" ? r.holeText : "",
+    boardText: typeof r.boardText === "string" ? r.boardText : "",
+    potBb: isFiniteNum(r.potBb) ? r.potBb : 0,
+    toCallBb: isFiniteNum(r.toCallBb) ? r.toCallBb : 0,
+    equity: isFiniteNum(r.equity) ? r.equity : 0,
+    requiredEquity: isFiniteNum(r.requiredEquity) ? r.requiredEquity : 0,
+    mdf: isFiniteNum(r.mdf) ? r.mdf : 0,
+    chosenLabel: typeof r.chosenLabel === "string" ? r.chosenLabel : "",
+    bestLabel: typeof r.bestLabel === "string" ? r.bestLabel : "",
+    chosenEvBb: isFiniteNum(r.chosenEvBb) ? r.chosenEvBb : 0,
+    bestEvBb: isFiniteNum(r.bestEvBb) ? r.bestEvBb : 0,
+    evLossBb: Math.max(0, r.evLossBb),
+    grade: r.grade as StoredDecisionRecord["grade"],
+    explanation: typeof r.explanation === "string" ? r.explanation : "",
+  };
 }
 
 function isValidSavedRange(row: unknown): row is SavedRangeRecord {
@@ -416,9 +600,12 @@ function isValidSavedRange(row: unknown): row is SavedRangeRecord {
   const r = row as Record<string, unknown>;
   return (
     typeof r.id === "string" &&
+    r.id.trim().length > 0 &&
     typeof r.name === "string" &&
+    r.name.trim().length > 0 &&
     typeof r.notation === "string" &&
-    typeof r.updatedAt === "number"
+    r.notation.trim().length > 0 &&
+    isFiniteNum(r.updatedAt)
   );
 }
 
@@ -428,24 +615,33 @@ export async function importBackupJson(jsonText: string): Promise<{
   savedRanges: number;
   lessons: number;
 }> {
+  if (jsonText.length > MAX_BACKUP_BYTES) {
+    throw new Error("Backup file is too large (max 25 MB).");
+  }
   const parsed = JSON.parse(jsonText) as Partial<PersistedBackup>;
   if (!parsed || typeof parsed !== "object" || parsed.version !== 1) {
     throw new Error("Invalid backup format (expected version 1 JSON).");
   }
-  const hands = Array.isArray(parsed.hands) ? parsed.hands.filter(isValidHand) : [];
+  const hands = Array.isArray(parsed.hands)
+    ? parsed.hands.map(sanitizeHand).filter((x): x is StoredHandRecord => x !== null)
+    : [];
   const decisions = Array.isArray(parsed.decisions)
-    ? parsed.decisions.filter(isValidDecision)
+    ? parsed.decisions
+        .map(sanitizeDecision)
+        .filter((x): x is StoredDecisionRecord => x !== null)
     : [];
   const savedRanges = Array.isArray(parsed.savedRanges)
     ? parsed.savedRanges.filter(isValidSavedRange)
     : [];
 
-  await upsertHands(hands);
-  await upsertDecisions(decisions);
-  await upsertSavedRanges(savedRanges);
+  await upsertHands(hands, true);
+  await upsertDecisions(decisions, true);
+  await upsertSavedRanges(savedRanges, true);
 
   const lessons =
-    parsed.lessonProgress && typeof parsed.lessonProgress === "object"
+    parsed.lessonProgress &&
+    typeof parsed.lessonProgress === "object" &&
+    !Array.isArray(parsed.lessonProgress)
       ? mergeLessonProgressMap(parsed.lessonProgress)
       : 0;
 

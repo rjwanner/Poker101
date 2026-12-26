@@ -80,4 +80,23 @@ describe("Worker protocol handler", () => {
     expect(messages.length).toBe(1);
     expect(messages[0].type).toBe("ERROR");
   });
+
+  it("short-circuits pre-cancelled tokens and handles null request safely", () => {
+    const messages: WorkerResponse[] = [];
+    const handle = createWorkerHandler((msg) => messages.push(msg));
+    handle({ type: "CANCEL", token: 123 });
+    handle({
+      type: "COMPUTE_EQUITY",
+      token: 123,
+      players: ["AsAh", "KK+, AK"],
+      board: "",
+      iterations: 5000,
+    });
+    expect(messages.length).toBe(0);
+
+    // @ts-expect-error testing runtime malformed payload
+    handle(null);
+    expect(messages.length).toBe(1);
+    expect(messages[0].type).toBe("ERROR");
+  });
 });

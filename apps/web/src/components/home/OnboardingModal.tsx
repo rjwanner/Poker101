@@ -40,16 +40,29 @@ export function OnboardingModal({
     }
   }, [open, initialSkill, initialMinutes]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onSkip();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onSkip]);
+
   if (!open) return null;
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+      onClick={isEditing ? onSkip : undefined}
       role="dialog"
       aria-modal="true"
       aria-label="Personalize your HoldemLab daily training plan"
     >
-      <div className="animate-sheet-up max-h-[90dvh] w-full max-w-xl overflow-y-auto rounded-t-2xl border border-[var(--border)] bg-[var(--panel)] p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:p-6 sm:pb-6">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="animate-sheet-up max-h-[90dvh] w-full max-w-xl overflow-y-auto rounded-t-2xl border border-[var(--border)] bg-[var(--panel)] p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:p-6 sm:pb-6"
+      >
         <div className="mb-3 flex justify-center sm:hidden">
           <span className="h-1 w-10 rounded-full bg-white/25" />
         </div>

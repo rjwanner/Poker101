@@ -1,6 +1,7 @@
 "use client";
 
 import { Card } from "@holdem/poker-engine";
+import { useId } from "react";
 import { usePreferences } from "../PreferencesProvider";
 
 export type CardSize = "xs" | "sm" | "md" | "lg";
@@ -45,6 +46,7 @@ export function PlayingCard({
   title,
 }: PlayingCardProps) {
   const { fourColorDeck } = usePreferences();
+  const gradId = `cardBackGrad-${useId().replace(/:/g, "")}`;
   const { w, h } = SIZE_MAP[size];
 
   const parsed =
@@ -64,6 +66,15 @@ export function PlayingCard({
     ? "cursor-pointer transition-transform hover:-translate-y-0.5 focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
     : "";
 
+  const handleKeyDown = onClick
+    ? (e: React.KeyboardEvent<SVGSVGElement>) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onClick();
+        }
+      }
+    : undefined;
+
   // Empty dashed slot
   if (!parsed && !faceDown) {
     return (
@@ -73,6 +84,8 @@ export function PlayingCard({
         viewBox="0 0 50 70"
         className={`shrink-0 rounded-md ${interactiveCls} ${className}`}
         onClick={onClick}
+        onKeyDown={handleKeyDown}
+        tabIndex={onClick ? 0 : undefined}
         role={onClick ? "button" : undefined}
         aria-label={title ?? "Empty card slot"}
       >
@@ -100,11 +113,13 @@ export function PlayingCard({
         viewBox="0 0 50 70"
         className={`shrink-0 drop-shadow-md ${interactiveCls} ${dimmed ? "opacity-45" : ""} ${className}`}
         onClick={onClick}
+        onKeyDown={handleKeyDown}
+        tabIndex={onClick ? 0 : undefined}
         role={onClick ? "button" : undefined}
         aria-label={title ?? "Face-down card"}
       >
         <defs>
-          <linearGradient id="cardBackGrad" x1="0" y1="0" x2="1" y2="1">
+          <linearGradient id={gradId} x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stopColor="#224888" />
             <stop offset="100%" stopColor="#162e5c" />
           </linearGradient>
@@ -125,7 +140,7 @@ export function PlayingCard({
           width="43"
           height="63"
           rx="4"
-          fill="url(#cardBackGrad)"
+          fill={`url(#${gradId})`}
         />
         <rect
           x="6.5"
@@ -152,6 +167,8 @@ export function PlayingCard({
       viewBox="0 0 50 70"
       className={`shrink-0 drop-shadow-md ${interactiveCls} ${dimmed ? "opacity-40" : ""} ${className}`}
       onClick={onClick}
+      onKeyDown={handleKeyDown}
+      tabIndex={onClick ? 0 : undefined}
       role={onClick ? "button" : undefined}
       aria-label={title ?? parsed.longName()}
     >

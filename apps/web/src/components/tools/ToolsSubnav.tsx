@@ -14,9 +14,8 @@ export function ToolsSubnav() {
   const cleanPath = pathname.replace(/\/$/, "") || "/";
 
   return (
-    <div
+    <nav
       className="grid grid-cols-3 gap-1 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-1 lg:hidden"
-      role="tablist"
       aria-label="Poker tools"
     >
       {TOOL_LINKS.map((item) => {
@@ -25,6 +24,7 @@ export function ToolsSubnav() {
           <Link
             key={item.href}
             href={item.href}
+            aria-current={active ? "page" : undefined}
             className={`rounded-lg py-2 text-center text-xs font-semibold transition-all ${
               active
                 ? "bg-[var(--accent)] text-white shadow-sm"
@@ -35,6 +35,6 @@ export function ToolsSubnav() {
           </Link>
         );
       })}
-    </div>
+    </nav>
   );
 }

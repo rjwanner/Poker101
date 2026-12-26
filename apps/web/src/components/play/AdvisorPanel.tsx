@@ -85,10 +85,16 @@ function friendlyActionExplanation(
   const callEqPct = Math.round(opt.eqVsCalled * 100);
   const bluffPct = Math.round(opt.bluffShareOpt * 100);
 
+  const checkOpt = advice.options.find((o) => o.type === "CHECK");
+  const passiveEv = checkOpt ? checkOpt.evBb : 0;
+
   let summary: string;
   if (opt.evBb < 0) {
     summary =
       "Loses money long-term here — opponents call too often with stronger hands.";
+  } else if (checkOpt && opt.evBb < passiveEv - 0.1) {
+    summary =
+      "Lower EV than checking — you get better results controlling the pot here.";
   } else if (callEqPct >= 55) {
     summary =
       "Value bet: you stay well ahead even when called, while also winning uncontested sometimes.";
@@ -444,6 +450,8 @@ export function AdvisorPanel({
         </button>
         <Link
           href={equityHref}
+          aria-disabled={!snapshotForAnalysis}
+          tabIndex={snapshotForAnalysis ? undefined : -1}
           className={`rounded-lg border border-[var(--accent)]/60 bg-[var(--accent)]/15 px-3 py-1.5 text-xs font-semibold text-[var(--accent)] transition-colors hover:bg-[var(--accent)]/25 ${
             !snapshotForAnalysis ? "pointer-events-none opacity-40" : ""
           }`}

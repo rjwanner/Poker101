@@ -68,6 +68,13 @@ export function isCapacitorIos(): boolean {
   return Boolean(cap?.isNativePlatform?.() && cap.getPlatform?.() === "ios");
 }
 
+function isCancelError(err: unknown): boolean {
+  if (!err) return false;
+  const name = err instanceof Error ? err.name : "";
+  const msg = err instanceof Error ? err.message : String(err);
+  return name === "AbortError" || /cancel/i.test(msg);
+}
+
 function browserBlobDownload(
   filename: string,
   content: string,
@@ -82,7 +89,7 @@ function browserBlobDownload(
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export async function saveOrShareFile(
@@ -112,8 +119,9 @@ export async function saveOrShareFile(
         dialogTitle: filename,
       });
       return;
-    } catch {
-      // Fall back to standard download if share sheet fails or is cancelled
+    } catch (err) {
+      if (isCancelError(err)) return;
+      // Fall back to standard download if share sheet genuinely fails
     }
   }
 
@@ -147,7 +155,10 @@ export async function saveOrShareImage(
         dialogTitle: "Share Hand History",
       });
       return "shared";
-    } catch {
+    } catch (err) {
+      if (isCancelError(err)) {
+        throw err;
+      }
       // Fall through to web download/share fallback
     }
   }
@@ -173,9 +184,12 @@ export async function saveOrShareImage(
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
       return "downloaded";
-    } catch {
+    } catch (err) {
+      if (isCancelError(err)) {
+        throw err;
+      }
       // Fallback anchor download using data URL
     }
   }

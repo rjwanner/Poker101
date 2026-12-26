@@ -63,13 +63,23 @@ export class Card {
   );
 
   static of(id: number): Card {
-    if (id < 0 || id >= 52) {
+    if (!Number.isInteger(id) || id < 0 || id >= 52) {
       throw new RangeError(`Card id out of range: ${id}`);
     }
     return Card.ALL[id];
   }
 
   static ofRankSuit(rank: number, suit: number): Card {
+    if (
+      !Number.isInteger(rank) ||
+      rank < 0 ||
+      rank >= 13 ||
+      !Number.isInteger(suit) ||
+      suit < 0 ||
+      suit >= 4
+    ) {
+      throw new RangeError(`Card rank/suit out of range: rank=${rank}, suit=${suit}`);
+    }
     return Card.of(suit * 13 + rank);
   }
 

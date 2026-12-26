@@ -142,7 +142,9 @@ export function RangeGrid(props: RangeGridProps) {
   return (
     <div className="space-y-2">
       <div
-        className="no-callout mx-auto grid aspect-square w-full max-w-[540px] select-none grid-cols-13 gap-[2px] rounded-lg border border-[var(--border)] bg-[#0f1318] p-1 touch-none"
+        className={`no-callout mx-auto grid aspect-square w-full max-w-[540px] select-none grid-cols-13 gap-[2px] rounded-lg border border-[var(--border)] bg-[#0f1318] p-1 ${
+          props.mode === "edit" ? "touch-none" : ""
+        }`}
         onPointerMove={handleGridPointerMove}
         onPointerLeave={() => setHoveredCls(null)}
         onContextMenu={(e) => {
@@ -179,10 +181,17 @@ export function RangeGrid(props: RangeGridProps) {
               onPointerDown={(e) => handlePointerDown(e, cls)}
               onPointerEnter={() => handlePointerEnter(cls)}
               onFocus={() => setHoveredCls(cls)}
+              onKeyDown={(e) => {
+                if (props.mode === "edit" && (e.key === "Enter" || e.key === " ")) {
+                  e.preventDefault();
+                  const cur = props.range.classWeight(cls);
+                  applyCell(cls, cur >= props.paintWeight - 0.05 ? 0 : props.paintWeight);
+                }
+              }}
               onContextMenu={(e) => {
                 if (props.mode === "edit") e.preventDefault();
               }}
-              className={`relative flex items-center justify-center overflow-hidden rounded-[3px] text-[9px] font-bold leading-none transition-shadow sm:text-[10px] md:text-[11px] ${
+              className={`relative flex items-center justify-center overflow-hidden rounded-[3px] text-[8px] font-bold leading-none tracking-tighter transition-shadow sm:text-[10px] sm:tracking-normal md:text-[11px] ${
                 isActive ? "text-white" : "text-[var(--text-muted)]"
               } ${
                 hoveredCls === cls

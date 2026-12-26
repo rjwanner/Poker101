@@ -246,7 +246,7 @@ export default async function ReferencePage({ params }: RefPageProps) {
               </table>
             </div>
             <p className="mt-4 text-xs text-[var(--text-muted)]">
-              All values are computed directly from <code className="rounded bg-[var(--panel-alt)] px-1 text-[11px] text-white">EvMath</code>. Highlighted outs rows correspond to Gutshot (4), OESD (8), Flush Draw (9), and Pair+FD (12).
+              All values are computed directly from <code className="rounded bg-[var(--panel-alt)] px-1 text-[11px] text-white">EvMath</code>. Highlighted outs rows correspond to Gutshot (4), OESD (8), Flush Draw (9), and FD+Gutshot (12).
             </p>
           </section>
         </div>

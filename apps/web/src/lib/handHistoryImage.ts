@@ -182,8 +182,20 @@ export function renderHandHistoryPng(
   const seatCardH = 82;
   const seatGap = 12;
 
+  const displayNameMap = new Map<string, string>();
+  for (const s of data.seats) {
+    const label = s.isHero
+      ? `${s.name} (You)`
+      : options.showArchetypes
+        ? s.name
+        : `Villain ${s.index}`;
+    displayNameMap.set(s.name, label);
+  }
+  const formatName = (rawName: string, isHero?: boolean) =>
+    displayNameMap.get(rawName) ?? (isHero ? `${rawName} (You)` : rawName);
+
   const headerH = 98;
-  const seatsH = 34 + seatRows * seatCardH + Math.max(0, seatRows - 1) * seatGap;
+  const seatsH = 26 + seatRows * seatCardH + Math.max(0, seatRows - 1) * seatGap;
   const boardH = data.board.length > 0 ? 114 : 74;
 
   const streetHeights = data.streets.map((st) => {
@@ -192,7 +204,7 @@ export function renderHandHistoryPng(
   });
   const totalStreetsH =
     streetHeights.reduce((sum, h) => sum + h, 0) +
-    Math.max(0, data.streets.length - 1) * 14;
+    data.streets.length * 14;
 
   const showOutcomeBlock = !data.inProgress || (options.includeGrade && data.latestGrade);
   const awardsCount = Math.max(1, data.awards.length);
@@ -217,11 +229,18 @@ export function renderHandHistoryPng(
     footerH +
     PAD - 12;
 
+  // Guard against iOS WKWebView canvas height / pixel memory limits on very long hands
+  const MAX_CANVAS_H = 4000;
+  const scale = H > MAX_CANVAS_H ? MAX_CANVAS_H / H : 1;
+
   const canvas = document.createElement("canvas");
-  canvas.width = W;
-  canvas.height = H;
+  canvas.width = Math.round(W * scale);
+  canvas.height = Math.round(H * scale);
   const ctx = canvas.getContext("2d");
   if (!ctx) return "";
+  if (scale < 1) {
+    ctx.scale(scale, scale);
+  }
 
   // Background
   ctx.fillStyle = "#0e1217";
@@ -339,12 +358,7 @@ export function renderHandHistoryPng(
     ctx.textBaseline = "middle";
     ctx.fillStyle = "#ffffff";
     ctx.font = '700 15px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-    const nameLabel =
-      options.showArchetypes && s.profileShort && !s.isHero
-        ? `${s.name}`
-        : s.isHero
-          ? `${s.name} (You)`
-          : s.name;
+    const nameLabel = formatName(s.name, s.isHero);
     ctx.fillText(nameLabel, sx + 18 + posW, sy + 23, colW - posW - 110);
 
     // Stack transition
@@ -466,11 +480,11 @@ export function renderHandHistoryPng(
         ctx.textBaseline = "middle";
         ctx.fillStyle = act.isHero ? "#3898ec" : "#94a2b6";
         ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, monospace';
-        ctx.fillText(act.position.padEnd(3, " "), PAD + 18, ry + 14);
+        ctx.fillText(act.position, PAD + 18, ry + 14, 58);
 
         ctx.fillStyle = act.isHero ? "#ffffff" : "#dce4ef";
         ctx.font = `${act.isHero ? "700" : "600"} 15px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-        ctx.fillText(act.seatName, PAD + 66, ry + 14, 175);
+        ctx.fillText(formatName(act.seatName, act.isHero), PAD + 82, ry + 14, 162);
 
         // Action description
         const descLower = act.desc.toLowerCase();
@@ -484,7 +498,7 @@ export function renderHandHistoryPng(
                 ? "#86efac"
                 : "#cbd5e1";
         ctx.font = '700 15px ui-monospace, SFMono-Regular, Menlo, monospace';
-        ctx.fillText(act.desc, PAD + 250, ry + 14, 370);
+        ctx.fillText(act.desc, PAD + 256, ry + 14, 364);
 
         // Stack & Pot after
         ctx.textAlign = "right";
@@ -541,7 +555,7 @@ export function renderHandHistoryPng(
       for (const aw of data.awards) {
         const desc = aw.handDescription ? ` — ${aw.handDescription}` : "";
         ctx.fillText(
-          `• ${aw.winnerName} wins ${fmtBb(aw.amountBb)} (${aw.potName})${desc}`,
+          `• ${formatName(aw.winnerName)} wins ${fmtBb(aw.amountBb)} (${aw.potName})${desc}`,
           PAD + 20,
           oy,
           INNER_W - 40
@@ -597,7 +611,10 @@ export function renderHandHistoryPng(
   ctx.font = '600 13px ui-monospace, SFMono-Regular, Menlo, monospace';
   ctx.fillText("holdemlab.app", PAD + INNER_W - 4, y + 14);
 
-  return canvas.toDataURL("image/png");
+  const url = canvas.toDataURL("image/png");
+  canvas.width = 0;
+  canvas.height = 0;
+  return url && url !== "data:," ? url : "";
 }
 
 export function formatHandHistoryText(data: HandHistoryExportData): string {

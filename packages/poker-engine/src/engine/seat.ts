@@ -18,6 +18,7 @@ export class Seat {
   handCommitted = 0;
   actedThisRound = false;
   fullRaiseCountSeen = 0;
+  lastActedBet = 0;
   showCards = false;
   lastActionText = "";
 
@@ -65,6 +66,7 @@ export class Seat {
     this.handCommitted = 0;
     this.actedThisRound = false;
     this.fullRaiseCountSeen = 0;
+    this.lastActedBet = 0;
     this.showCards = false;
     this.lastActionText = "";
   }

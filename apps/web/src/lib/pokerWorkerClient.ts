@@ -16,6 +16,7 @@ interface PendingJob {
 }
 
 let workerInstance: Worker | null = null;
+let workerFailed = false;
 let fallbackDispatch: ((req: WorkerRequest) => void) | null = null;
 let nextToken = 1;
 const pending = new Map<number, PendingJob>();
@@ -38,7 +39,7 @@ function handleResponse(msg: WorkerResponse): void {
 }
 
 function getBackend(): { post: (req: WorkerRequest) => void } {
-  if (typeof window !== "undefined" && typeof Worker !== "undefined") {
+  if (!workerFailed && typeof window !== "undefined" && typeof Worker !== "undefined") {
     if (!workerInstance) {
       try {
         workerInstance = new Worker(
@@ -48,15 +49,28 @@ function getBackend(): { post: (req: WorkerRequest) => void } {
         workerInstance.onmessage = (event: MessageEvent<WorkerResponse>) => {
           handleResponse(event.data);
         };
-        workerInstance.onerror = (err) => {
-          const message = err.message || "Worker execution error";
+        const resetFailedWorker = (message: string) => {
+          try {
+            workerInstance?.terminate();
+          } catch {
+            // Ignore termination error
+          }
+          workerInstance = null;
+          workerFailed = true;
           for (const [, job] of pending) {
             job.reject(new Error(message));
           }
           pending.clear();
         };
+        workerInstance.onerror = (err) => {
+          resetFailedWorker(err.message || "Worker execution error");
+        };
+        workerInstance.onmessageerror = () => {
+          resetFailedWorker("Worker message deserialization error");
+        };
       } catch {
         workerInstance = null;
+        workerFailed = true;
       }
     }
     if (workerInstance) {

@@ -47,9 +47,13 @@ export const EquityCalculator = {
     if (boardCount > 5) {
       throw new Error("Board has more than 5 cards");
     }
+    if (maskOverlaps(boardLo, boardHi, deadLo, deadHi)) {
+      throw new Error("Card appears on both board and dead cards");
+    }
     let usedLo = boardLo | deadLo;
     let usedHi = boardHi | deadHi;
     let allFixed = true;
+    let rangePlayers = 0;
 
     for (let i = 0; i < n; i++) {
       const p = players[i];
@@ -64,18 +68,33 @@ export const EquityCalculator = {
         usedHi |= p.fixedHi;
       } else {
         allFixed = false;
+        rangePlayers++;
       }
     }
 
     const need = 5 - boardCount;
+    const remaining = 52 - bitCountMask(usedLo, usedHi);
+    if (remaining < 2 * rangePlayers + need) {
+      throw new Error("Not enough cards left in deck to complete this calculation");
+    }
     if (allFixed) {
-      const remaining = 52 - bitCountMask(usedLo, usedHi);
       const runouts = choose(remaining, need);
       if (runouts * n <= EXACT_EVAL_LIMIT) {
-        return enumerate(players, boardLo, boardHi, usedLo, usedHi, need);
+        return enumerate(
+          players,
+          boardLo,
+          boardHi,
+          usedLo,
+          usedHi,
+          need,
+          options?.shouldCancel
+        );
       }
     }
     const rng = options?.rng ?? createRng();
+    const safeIterations = Number.isFinite(iterations)
+      ? Math.max(100, Math.floor(iterations))
+      : 100;
     return monteCarlo(
       players,
       boardLo,
@@ -83,7 +102,7 @@ export const EquityCalculator = {
       usedLo,
       usedHi,
       need,
-      Math.max(100, iterations),
+      safeIterations,
       rng,
       options
     );
@@ -96,7 +115,8 @@ function enumerate(
   boardHi: number,
   usedLo: number,
   usedHi: number,
-  need: number
+  need: number,
+  shouldCancel?: () => boolean
 ): EquityResult {
   const n = players.length;
   const handLo = new Int32Array(n);
@@ -112,8 +132,9 @@ function enumerate(
     }
   }
   const acc = new Accumulator(n);
-  enumerateRec(free, 0, need, boardLo, boardHi, handLo, handHi, acc);
-  return acc.result(true);
+  const cancelState = { cancelled: false };
+  enumerateRec(free, 0, need, boardLo, boardHi, handLo, handHi, acc, shouldCancel, cancelState);
+  return acc.result(!cancelState.cancelled);
 }
 
 function enumerateRec(
@@ -124,14 +145,21 @@ function enumerateRec(
   boardHi: number,
   handLo: Int32Array,
   handHi: Int32Array,
-  acc: Accumulator
+  acc: Accumulator,
+  shouldCancel?: () => boolean,
+  cancelState?: { cancelled: boolean }
 ): void {
+  if (cancelState?.cancelled) return;
   if (need === 0) {
     acc.add(handLo, handHi, boardLo, boardHi);
+    if (shouldCancel && cancelState && (acc.samples & 4095) === 0 && shouldCancel()) {
+      cancelState.cancelled = true;
+    }
     return;
   }
   const limit = free.length - need;
   for (let i = start; i <= limit; i++) {
+    if (cancelState?.cancelled) return;
     const id = free[i];
     enumerateRec(
       free,
@@ -141,7 +169,9 @@ function enumerateRec(
       boardHi | cardHi(id),
       handLo,
       handHi,
-      acc
+      acc,
+      shouldCancel,
+      cancelState
     );
   }
 }
@@ -195,9 +225,16 @@ function monteCarlo(
   }
 
   const acc = new Accumulator(n);
-  const interval = options?.progressInterval ?? 5000;
+  const rawInterval = options?.progressInterval ?? 5000;
+  const interval = Number.isFinite(rawInterval)
+    ? Math.max(1, Math.floor(rawInterval))
+    : 5000;
   const onProgress = options?.onProgress;
   const shouldCancel = options?.shouldCancel;
+
+  if (shouldCancel && shouldCancel()) {
+    return acc.result(false);
+  }
 
   let done = 0;
   let failures = 0;
@@ -255,8 +292,10 @@ function monteCarlo(
     acc.add(handLo, handHi, bLo, bHi);
     done++;
 
-    if (onProgress && done % interval === 0 && done < iterations) {
-      onProgress(acc.result(false), done, iterations);
+    if (done % interval === 0 && done < iterations) {
+      if (onProgress) {
+        onProgress(acc.result(false), done, iterations);
+      }
       if (shouldCancel && shouldCancel()) {
         return acc.result(false);
       }
@@ -351,11 +390,18 @@ class Accumulator {
     const se = new Array<number>(this.n);
     const samples = this.samples;
     for (let i = 0; i < this.n; i++) {
+      if (samples === 0) {
+        eq[i] = 0;
+        w[i] = 0;
+        t[i] = 0;
+        se[i] = 0;
+        continue;
+      }
       eq[i] = this.share[i] / samples;
       w[i] = this.wins[i] / samples;
       t[i] = this.ties[i] / samples;
       if (!exact && samples > 1) {
-        const variance = this.shareSq[i] / samples - eq[i] * eq[i];
+        const variance = (this.shareSq[i] - samples * eq[i] * eq[i]) / (samples - 1);
         se[i] = Math.sqrt(Math.max(0, variance) / samples);
       } else {
         se[i] = 0;

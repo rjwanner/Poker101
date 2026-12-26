@@ -96,6 +96,9 @@ function choosePreflop(
   } else {
     let share =
       raises === 0 ? p.pfrShare : clamp(p.pfrShare * 0.6, 0.04, 0.72);
+    if (raises === 0 && pct <= 0.08 && table.positionOf(s.index) !== "SB") {
+      share = Math.max(share, 0.96);
+    }
     if (raises >= 2) {
       share = pct <= 0.03 ? 0.75 : clamp(p.pfrShare * 0.35, 0.05, 0.55);
     }
@@ -146,7 +149,12 @@ function choosePostflop(
   const tex = BoardTextureAnalyzer.analyze(bm.lo, bm.hi);
   const isPfa = table.preflopAggressorSeat() === s.index;
   const hasDraw = feat.flushDraw || feat.oesd || feat.gutshot;
-  const pot = Math.max(1.0, table.totalPot());
+  const heroMaxCommit = s.handCommitted + s.stack;
+  let effPot = 0;
+  for (const seat of table.seats()) {
+    effPot += Math.min(seat.handCommitted, heroMaxCommit);
+  }
+  const pot = Math.max(1.0, effPot);
   const ip = table.isInPosition(s.index);
 
   const roll = rng.nextDouble();
@@ -201,6 +209,8 @@ function choosePostflop(
       raiseProb = 0.26 * p.aggression;
     } else if (hasDraw && table.street() !== "RIVER") {
       raiseProb = 0.3 * p.bluffScale;
+    } else if (table.street() === "RIVER") {
+      raiseProb = strength < 0.3 ? 0.14 * p.bluffScale : 0.02 * p.bluffScale;
     } else if (strength >= 0.5) {
       raiseProb = 0.08 * p.bluffScale;
     } else {

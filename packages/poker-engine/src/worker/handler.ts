@@ -13,12 +13,25 @@ export function createWorkerHandler(post: (msg: WorkerResponse) => void) {
   const cancelledTokens = new Set<number>();
 
   return function handleMessage(req: WorkerRequest): void {
-    if (req.type === "CANCEL") {
-      cancelledTokens.add(req.token);
-      return;
-    }
-
     try {
+      if (!req || typeof req !== "object") {
+        post({ type: "ERROR", token: -1, message: "Invalid worker request" });
+        return;
+      }
+
+      if (req.type === "CANCEL") {
+        if (cancelledTokens.size > 256) {
+          const oldest = cancelledTokens.values().next().value;
+          if (oldest !== undefined) cancelledTokens.delete(oldest);
+        }
+        cancelledTokens.add(req.token);
+        return;
+      }
+
+      if (cancelledTokens.delete(req.token)) {
+        return;
+      }
+
       if (req.type === "COMPUTE_EQUITY") {
         const specs = req.players.map((p) => HandSpec.parse(p));
         const bm = Card.maskOf(Card.parseList(req.board));
@@ -47,8 +60,7 @@ export function createWorkerHandler(post: (msg: WorkerResponse) => void) {
             },
           }
         );
-        if (cancelledTokens.has(req.token)) {
-          cancelledTokens.delete(req.token);
+        if (cancelledTokens.delete(req.token)) {
           return;
         }
         post({
@@ -61,8 +73,7 @@ export function createWorkerHandler(post: (msg: WorkerResponse) => void) {
 
       if (req.type === "EVALUATE_DECISION") {
         const advice = Advisor.evaluate(req.snapshot, req.iterations);
-        if (cancelledTokens.has(req.token)) {
-          cancelledTokens.delete(req.token);
+        if (cancelledTokens.delete(req.token)) {
           return;
         }
         post({
@@ -72,10 +83,14 @@ export function createWorkerHandler(post: (msg: WorkerResponse) => void) {
         });
       }
     } catch (err) {
-      cancelledTokens.delete(req.token);
+      const tok =
+        req && typeof req === "object" && "token" in req && typeof req.token === "number"
+          ? req.token
+          : -1;
+      cancelledTokens.delete(tok);
       post({
         type: "ERROR",
-        token: req.token,
+        token: tok,
         message: err instanceof Error ? err.message : String(err),
       });
     }

@@ -1,9 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { LESSONS } from "@/content/lessons";
 
 const STORAGE_KEY = "holdemlab.lessonProgress.v1";
 const SYNC_EVENT = "holdemlab-progress";
+const VALID_SLUGS = new Set(LESSONS.map((l) => l.slug));
 
 function readStorage(): Record<string, string> {
   if (typeof window === "undefined") return {};
@@ -33,11 +35,16 @@ export function loadLessonProgressMap(): Record<string, string> {
 export function mergeLessonProgressMap(
   incoming: Record<string, string>
 ): number {
+  if (!incoming || typeof incoming !== "object" || Array.isArray(incoming)) {
+    return 0;
+  }
   const current = readStorage();
   const next = { ...current };
   let addedOrUpdated = 0;
   for (const [slug, completedAt] of Object.entries(incoming)) {
-    if (!slug || typeof completedAt !== "string") continue;
+    if (!VALID_SLUGS.has(slug) || typeof completedAt !== "string") continue;
+    const dt = new Date(completedAt);
+    if (!Number.isFinite(dt.getTime())) continue;
     if (!next[slug]) {
       next[slug] = completedAt;
       addedOrUpdated++;

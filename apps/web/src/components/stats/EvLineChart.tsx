@@ -71,18 +71,23 @@ export function EvLineChart({ netSeries, evSeries }: EvLineChartProps) {
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0) return;
     const relX = ((e.clientX - rect.left) / rect.width) * W;
     const t = Math.max(0, Math.min(1, (relX - PAD_L) / PLOT_W));
     setHoverIdx(Math.round(t * maxX));
   };
 
-  const hIdx = hoverIdx !== null ? Math.max(0, Math.min(maxX, hoverIdx)) : null;
+  const hIdx =
+    hoverIdx !== null && Number.isFinite(hoverIdx)
+      ? Math.max(0, Math.min(maxX, hoverIdx))
+      : null;
 
   return (
     <div className="relative">
       <svg
         viewBox={`0 0 ${W} ${H}`}
-        className="h-auto w-full select-none"
+        className="h-auto w-full touch-pan-y select-none"
+        onPointerDown={handlePointerMove}
         onPointerMove={handlePointerMove}
         onPointerLeave={() => setHoverIdx(null)}
         role="img"
@@ -116,8 +121,11 @@ export function EvLineChart({ netSeries, evSeries }: EvLineChartProps) {
                 fontSize="10"
                 fontFamily="ui-monospace, monospace"
               >
-                {val >= 0 ? "+" : ""}
-                {val.toFixed(0)}
+                {(() => {
+                  const clean = Math.abs(val) < 0.05 ? 0 : val;
+                  const fmt = rangeY < 5 ? clean.toFixed(1) : clean.toFixed(0);
+                  return `${clean > 0 ? "+" : ""}${fmt}`;
+                })()}
               </text>
             </g>
           );
@@ -203,9 +211,11 @@ export function EvLineChart({ netSeries, evSeries }: EvLineChartProps) {
         )}
       </svg>
 
-      {hIdx !== null && (
+      {hIdx !== null && netPts[hIdx] !== undefined && (
         <div className="pointer-events-none absolute right-3 top-2 rounded-lg border border-[var(--border)] bg-[#12161c]/95 px-3 py-2 text-[11px] shadow-lg backdrop-blur-xs tabular-nums">
-          <div className="font-bold text-white">Hand #{hIdx}</div>
+          <div className="font-bold text-white">
+            {hIdx === 0 ? "Start" : `Hand #${hIdx}`}
+          </div>
           <div className="mt-0.5 flex items-center justify-between gap-4">
             <span className="text-[var(--green)]">Net BB</span>
             <span className="font-mono font-bold text-white">

@@ -172,8 +172,33 @@ export function EquityWorkbench() {
         for (const row of nonEmpty) {
           HandSpec.parse(row.input);
         }
-        Card.parseList(bStr);
-        Card.parseList(dStr);
+        const boardCards = Card.parseList(bStr);
+        if (boardCards.length > 5) {
+          throw new Error("Board cannot have more than 5 cards.");
+        }
+        const deadCards = Card.parseList(dStr);
+        const usedIds = new Set<number>();
+        for (const c of boardCards) {
+          usedIds.add(c.id);
+        }
+        for (const c of deadCards) {
+          if (usedIds.has(c.id)) {
+            throw new Error(`Card ${c.toString()} appears on both board and dead cards.`);
+          }
+          usedIds.add(c.id);
+        }
+        for (const row of nonEmpty) {
+          const spec = HandSpec.parse(row.input);
+          if (spec.isFixed()) {
+            const hc = Card.fromMask(spec.fixedLo, spec.fixedHi);
+            for (const c of hc) {
+              if (usedIds.has(c.id)) {
+                throw new Error(`Card ${c.toString()} conflicts with another hand, board, or dead card.`);
+              }
+              usedIds.add(c.id);
+            }
+          }
+        }
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : "Invalid input");
         return;
@@ -230,15 +255,14 @@ export function EquityWorkbench() {
     [players, board, dead, iterations]
   );
 
-  // Hydrate from URL query params on mount
+  // Hydrate from URL query params (keyed on query string so StrictMode & client navigations work cleanly)
+  const searchKey = searchParams.toString();
   useEffect(() => {
-    if (hydratedRef.current) return;
-    hydratedRef.current = true;
-
-    const pCombined = searchParams.get("p");
+    const params = new URLSearchParams(searchKey);
+    const pCombined = params.get("p");
     const indexed: string[] = [];
     for (let i = 0; i < 9; i++) {
-      const val = searchParams.get(`p${i}`);
+      const val = params.get(`p${i}`);
       if (val !== null) indexed.push(val);
     }
 
@@ -246,8 +270,8 @@ export function EquityWorkbench() {
       ? pCombined.split("|").map((s) => s.trim()).filter(Boolean).slice(0, 9)
       : indexed.filter(Boolean).slice(0, 9);
 
-    const urlBoard = searchParams.get("b") ?? "";
-    const urlDead = searchParams.get("d") ?? "";
+    const urlBoard = params.get("b") ?? "";
+    const urlDead = params.get("d") ?? "";
 
     if (urlPlayers.length >= 2) {
       setPlayers(urlPlayers);
@@ -255,14 +279,13 @@ export function EquityWorkbench() {
       setDead(urlDead);
       calculate(urlPlayers, urlBoard, urlDead);
     }
-  }, [searchParams, calculate]);
 
-  // Cleanup any in-flight worker job on unmount
-  useEffect(() => {
     return () => {
       cancelRef.current?.();
+      cancelRef.current = null;
+      setRunning(false);
     };
-  }, []);
+  }, [searchKey, calculate]);
 
   const updatePlayer = (idx: number, val: string) => {
     setPlayers((prev) => {
@@ -277,11 +300,12 @@ export function EquityWorkbench() {
   };
 
   const removePlayer = (idx: number) => {
-    setPlayers((prev) => {
-      if (prev.length <= 2) return prev;
-      const next = prev.filter((_, i) => i !== idx);
-      setActiveIdx((cur) => Math.min(cur, next.length - 1));
-      return next;
+    if (players.length <= 2) return;
+    const next = players.filter((_, i) => i !== idx);
+    setPlayers(next);
+    setActiveIdx((cur) => {
+      if (idx < cur) return Math.max(0, cur - 1);
+      return Math.min(cur, next.length - 1);
     });
   };
 
@@ -479,7 +503,10 @@ export function EquityWorkbench() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => setActiveIdx(idx)}
+                        onClick={() => {
+                          setActiveIdx(idx);
+                          setMobileTab("grid");
+                        }}
                         className={`rounded border px-2 py-1 text-[11px] font-medium ${
                           isActive
                             ? "border-[var(--accent)] bg-[var(--accent)]/20 text-[var(--accent)]"
@@ -780,6 +807,17 @@ export function EquityWorkbench() {
                 const name = saveName.trim();
                 const notation = (players[activeIdx] ?? "").trim();
                 if (!name || !notation) return;
+                try {
+                  const parsed = Range.parse(notation);
+                  if (parsed.isEmpty()) {
+                    throw new Error("Range is empty.");
+                  }
+                } catch (err) {
+                  setErrorMsg(
+                    `Cannot save invalid range: ${err instanceof Error ? err.message : String(err)}`
+                  );
+                  return;
+                }
                 void saveCustomRange(name, notation).then(async () => {
                   setSavedRanges(await loadSavedRanges());
                   setSaveName("");

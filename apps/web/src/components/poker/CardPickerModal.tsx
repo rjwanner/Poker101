@@ -33,9 +33,14 @@ export function CardPickerModal({
 
   useEffect(() => {
     if (open) {
-      setSelected(initialCards.slice(0, maxCards));
+      const blocked = new Set(disabledCards.map((c) => c.toLowerCase()));
+      setSelected(
+        initialCards
+          .filter((c) => !blocked.has(c.toLowerCase()))
+          .slice(0, maxCards)
+      );
     }
-  }, [open, initialCards, maxCards]);
+  }, [open, initialCards, disabledCards, maxCards]);
 
   useEffect(() => {
     if (!open) return;

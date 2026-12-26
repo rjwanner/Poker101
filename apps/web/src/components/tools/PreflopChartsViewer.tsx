@@ -27,17 +27,29 @@ export function PreflopChartsViewer() {
   const [copiedKey, setCopiedKey] = useState<"raise" | "call" | null>(null);
 
   const positions = useMemo(() => Positions.names(tableSize), [tableSize]);
-  const openerOptions = useMemo(
-    () => positions.filter((p) => p !== "BB"),
-    [positions]
-  );
+  const heroPositions = useMemo(() => {
+    if (scenario === "RFI" || scenario === "VS_3BET") {
+      return positions.filter((p) => p !== "BB");
+    }
+    if (scenario === "VS_OPEN") {
+      return positions.slice(1);
+    }
+    return positions;
+  }, [positions, scenario]);
 
-  const effectivePos = positions.includes(heroPos)
+  const effectivePos = heroPositions.includes(heroPos)
     ? heroPos
-    : positions[Math.max(0, positions.length - 3)];
+    : heroPositions[heroPositions.length - 1] ?? positions[0];
+
+  const openerOptions = useMemo(() => {
+    const heroIdx = positions.indexOf(effectivePos);
+    if (heroIdx <= 0) return [];
+    return positions.slice(0, heroIdx);
+  }, [positions, effectivePos]);
+
   const effectiveOpener = openerOptions.includes(openerPos)
     ? openerPos
-    : openerOptions[0];
+    : openerOptions[0] ?? positions[0];
 
   const chart = useMemo(
     () =>
@@ -58,7 +70,14 @@ export function PreflopChartsViewer() {
   const raiseNotation = useMemo(() => raiseRange.toNotation(), [raiseRange]);
   const callNotation = useMemo(() => callRange.toNotation(), [callRange]);
 
-  const equityHref = `/tools/equity?p0=AsKd&p1=${encodeURIComponent(raiseNotation || "random")}`;
+  const continueNotation = useMemo(
+    () => chart.continueRange().toNotation(),
+    [chart]
+  );
+
+  const equityHref = `/tools/equity?p0=AsKd&p1=${encodeURIComponent(
+    (scenario === "VS_OPEN" ? continueNotation : raiseNotation) || "random"
+  )}`;
 
   const handleTableSizeChange = (n: number) => {
     setTableSize(n);
@@ -143,7 +162,7 @@ export function PreflopChartsViewer() {
             Position
           </div>
           <div className="flex flex-wrap gap-1">
-            {positions.map((p) => (
+            {heroPositions.map((p) => (
               <button
                 key={p}
                 type="button"
@@ -251,7 +270,7 @@ export function PreflopChartsViewer() {
                   {foldPct.toFixed(1)}%
                 </div>
                 <div className="font-mono text-[10px] text-[var(--text-muted)]">
-                  {(1326 - raiseRange.combos() - callRange.combos()).toFixed(0)} combos
+                  {Math.max(0, 1326 - raiseRange.combos() - callRange.combos()).toFixed(0)} combos
                 </div>
               </div>
             </div>

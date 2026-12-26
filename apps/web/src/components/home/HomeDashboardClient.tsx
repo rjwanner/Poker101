@@ -106,6 +106,7 @@ export function HomeDashboardClient({
         todayAccuracyPct: stats.todayAccuracyPct,
         todayAvgEvLossBb: stats.todayAvgEvLossBb,
         completedLessonSlugs: completedSlugs,
+        completedLessons: completed,
       }),
     [training.profile, stats, completedSlugs]
   );
@@ -194,13 +195,13 @@ export function HomeDashboardClient({
           <div className="flex flex-wrap gap-2.5 pt-1 sm:gap-3">
             <Link
               href="/play"
-              className="flex-1 rounded-xl bg-[var(--green)] px-5 py-3 text-center text-sm font-bold text-[#0c1a12] shadow-[0_6px_20px_rgba(46,184,114,0.3)] transition-all hover:-translate-y-0.5 hover:bg-[#38c97f] sm:flex-none sm:py-2.5"
+              className="flex-1 rounded-xl bg-[var(--green)] px-5 py-2.5 text-center text-sm font-bold text-[#0c1a12] shadow-[0_6px_20px_rgba(46,184,114,0.3)] transition-all hover:-translate-y-0.5 hover:bg-[#38c97f] sm:flex-none"
             >
               {hasSession ? "Resume Table →" : "Deal First Hand →"}
             </Link>
             <Link
               href="/tools/equity"
-              className="flex-1 rounded-xl bg-[var(--accent)] px-4 py-3 text-center text-sm font-semibold text-white shadow-sm transition-all hover:-translate-y-0.5 hover:bg-[#2c86d6] sm:flex-none sm:px-5 sm:py-2.5"
+              className="flex-1 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-center text-sm font-semibold text-white shadow-sm transition-all hover:-translate-y-0.5 hover:bg-[#2c86d6] sm:flex-none sm:px-5"
             >
               Equity Calc
             </Link>
@@ -248,7 +249,7 @@ export function HomeDashboardClient({
             Play &amp; Train
           </h2>
           <p className="mt-1 text-xs leading-relaxed text-[var(--text-muted)] sm:mt-2 sm:text-sm">
-            2–9 handed NLHE vs 6 bot styles with live EV grading.
+            2–9 handed NLHE vs {profileCount} bot styles with live EV grading.
           </p>
         </Link>
 
@@ -348,7 +349,7 @@ export function HomeDashboardClient({
             Learn Hub
           </h2>
           <p className="mt-1 text-xs leading-relaxed text-[var(--text-muted)] sm:mt-2 sm:text-sm">
-            13 interactive lessons, odds table &amp; glossary.
+            {LESSONS.length} interactive lessons, odds table &amp; glossary.
           </p>
         </Link>
       </section>

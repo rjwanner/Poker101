@@ -13,7 +13,13 @@ const ALL_GRADES: readonly DecisionGrade[] = [
   "BLUNDER",
 ];
 
-const ALL_STREETS: readonly Street[] = ["PREFLOP", "FLOP", "TURN", "RIVER"];
+const ALL_STREETS: readonly Street[] = [
+  "PREFLOP",
+  "FLOP",
+  "TURN",
+  "RIVER",
+  "SHOWDOWN",
+];
 
 export interface StreetStats {
   count: number;
@@ -132,7 +138,7 @@ export class SessionTracker {
       const st = map[d.street];
       if (!st) continue;
       st.count += 1;
-      if (d.grade !== "BEST" && d.grade !== "GOOD") {
+      if (d.grade === "MISTAKE" || d.grade === "BLUNDER") {
         st.errors += 1;
       }
       st.evLossBb += d.evLossBb;
@@ -176,7 +182,7 @@ export class SessionTracker {
 }
 
 function csv(s: string): string {
-  if (s.includes(",") || s.includes('"') || s.includes("\n")) {
+  if (s.includes(",") || s.includes('"') || s.includes("\n") || s.includes("\r")) {
     return `"${s.replace(/"/g, '""')}"`;
   }
   return s;

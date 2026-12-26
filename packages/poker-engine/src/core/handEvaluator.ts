@@ -147,7 +147,8 @@ export function evaluateMask(lo: number, hi: number): number {
 
 /** Highest rank of a 5-card straight within a 13-bit rank mask, or -1. Wheel returns 3 (Five). */
 export function straightHigh(rankMask: number): number {
-  const t = (rankMask << 1) | ((rankMask >>> 12) & 1);
+  const m = rankMask & 0x1fff;
+  const t = (m << 1) | ((m >>> 12) & 1);
   const run = t & (t >>> 1) & (t >>> 2) & (t >>> 3) & (t >>> 4);
   if (run === 0) {
     return -1;

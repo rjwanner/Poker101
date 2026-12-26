@@ -5,7 +5,8 @@ export const EvMath = {
     if (call <= 0) {
       return 0;
     }
-    return call / (potIncludingBet + call);
+    const denom = potIncludingBet + call;
+    return denom <= 0 ? 1 : call / denom;
   },
 
   /** Minimum defense frequency vs a bet: pot / (pot + bet), with pot measured before the bet. */
@@ -13,7 +14,8 @@ export const EvMath = {
     if (bet <= 0) {
       return 1;
     }
-    return potBeforeBet / (potBeforeBet + bet);
+    const denom = potBeforeBet + bet;
+    return denom <= 0 ? 0 : Math.max(0, Math.min(1, potBeforeBet / denom));
   },
 
   /** Alpha: how often a pure bluff must succeed to break even: bet / (pot + bet). */
@@ -21,7 +23,8 @@ export const EvMath = {
     if (bet <= 0) {
       return 0;
     }
-    return bet / (potBeforeBet + bet);
+    const denom = potBeforeBet + bet;
+    return denom <= 0 ? 1 : Math.max(0, Math.min(1, bet / denom));
   },
 
   /** Share of bluffs in a balanced, polarized river betting range: bet / (pot + 2*bet). */
@@ -29,7 +32,8 @@ export const EvMath = {
     if (bet <= 0) {
       return 0;
     }
-    return bet / (potBeforeBet + 2 * bet);
+    const denom = potBeforeBet + 2 * bet;
+    return denom <= 0 ? 0.5 : Math.max(0, Math.min(0.5, bet / denom));
   },
 
   /** Value combos per bluff combo in a balanced polarized range: (pot + bet) / bet. */
@@ -71,7 +75,8 @@ export const EvMath = {
     if (whenCalled >= 0) {
       return 0;
     }
-    return -whenCalled / (pot - whenCalled);
+    const denom = pot - whenCalled;
+    return denom <= 0 ? 1 : Math.max(0, Math.min(1, -whenCalled / denom));
   },
 
   /** Stack-to-pot ratio. */
@@ -85,7 +90,7 @@ export const EvMath = {
     pot: number,
     streets: number
   ): number {
-    if (streets <= 0 || pot <= 0) {
+    if (effectiveStack <= 0 || streets <= 0 || pot <= 0) {
       return 0;
     }
     const growth = Math.pow((pot + 2 * effectiveStack) / pot, 1.0 / streets);
@@ -94,6 +99,9 @@ export const EvMath = {
 
   /** Rule-of-2-and-4 equity estimate from clean outs. */
   ruleOf2And4(outs: number, cardsToCome: number): number {
+    if (outs <= 0 || cardsToCome <= 0) {
+      return 0;
+    }
     return Math.min(1.0, outs * (cardsToCome >= 2 ? 0.04 : 0.02));
   },
 

@@ -54,21 +54,22 @@ export class RangeTracker implements TableListener {
     const vpipScale = estimateVpipScale(seat);
     const cur = this.ranges[sIdx];
 
+    const prevRange = this.ranges[sIdx].copy();
     if (action.street === "PREFLOP") {
       this.updatePreflop(table, action, seat, vpipScale, cur);
     } else {
       this.updatePostflop(table, action, seat, cur);
     }
 
-    if (this.ranges[sIdx].combos() < 20.0) {
+    // Preserve a soft floor from the seat's prior range instead of injecting Range.all() trash nuts.
+    if (this.ranges[sIdx].combos() < 12.0 && prevRange.combos() >= 1.0) {
       const bm = table.boardMask();
       const strength =
         action.street === "PREFLOP"
           ? HandStrength.comboStrengths()
           : BoardStrength.get(bm.lo, bm.hi);
-      const floor = Range.all()
-        .without(bm.lo, bm.hi)
-        .topFraction(0.05, strength);
+      const keepFrac = Math.min(1.0, 12.0 / Math.max(1.0, prevRange.combos()));
+      const floor = prevRange.without(bm.lo, bm.hi).topFraction(keepFrac, strength);
       this.ranges[sIdx].addAll(floor);
     }
   }
@@ -129,7 +130,20 @@ export class RangeTracker implements TableListener {
         cur.set(c, Math.max(0.02, w));
       }
     } else {
-      const defendFrac = clamp((0.18 + 0.55 * baseOpen) * vpipScale, 0.07, 0.65);
+      let defendFrac: number;
+      if (pos === "BB") {
+        const openerSeat = table.preflopAggressorSeat();
+        const openerPos =
+          openerSeat >= 0
+            ? table.positionOf(openerSeat)
+            : PreflopCharts.defaultOpener(n, pos);
+        const vsOpenDefend = PreflopCharts.vsOpenChart(n, "BB", openerPos)
+          .continueRange()
+          .fraction();
+        defendFrac = clamp(vsOpenDefend * vpipScale, 0.16, 0.85);
+      } else {
+        defendFrac = clamp((0.18 + 0.55 * baseOpen) * vpipScale, 0.07, 0.65);
+      }
       const removeTop = seat.profile
         ? clamp(0.04 * seat.profile.pfrShare, 0.0, 0.06)
         : 0.035;
@@ -180,10 +194,16 @@ export class RangeTracker implements TableListener {
       }
       case "BET":
       case "RAISE": {
-        const betFrac =
-          action.potBefore > 0 ? action.added / action.potBefore : 0.66;
+        const isRaise = action.type === "RAISE";
+        const effectiveBet = isRaise
+          ? Math.max(1, action.added - action.toCallBefore)
+          : action.added;
+        const effectivePot = isRaise
+          ? Math.max(1, action.potBefore + action.toCallBefore)
+          : Math.max(1, action.potBefore);
+        const betFrac = effectiveBet / effectivePot;
         let bluffShare = clamp(
-          EvMath.bluffShare(action.potBefore, action.added) * bluff,
+          EvMath.bluffShare(effectivePot, effectiveBet) * bluff,
           0.08,
           0.55
         );
@@ -192,18 +212,27 @@ export class RangeTracker implements TableListener {
           0.14,
           0.45
         );
-        if (action.type === "RAISE") {
+        if (isRaise) {
           valueFrac *= 0.62;
           bluffShare *= 0.8;
         }
         const valuePart = cur.topFraction(valueFrac, strength);
+        const isRiver = action.street === "RIVER";
         for (let c = 0; c < Combos.COUNT; c++) {
           const vw = valuePart.weight(c);
           let bw = 0;
-          if (strength[c] >= 0.35 && strength[c] <= 0.72) {
-            bw = bluffShare * 0.55 * cur.weight(c);
-          } else if (strength[c] < 0.25) {
-            bw = bluffShare * 0.3 * cur.weight(c);
+          if (isRiver) {
+            if (strength[c] < 0.3) {
+              bw = bluffShare * 0.75 * cur.weight(c);
+            } else if (strength[c] < 0.45) {
+              bw = bluffShare * 0.12 * cur.weight(c);
+            }
+          } else {
+            if (strength[c] >= 0.35 && strength[c] <= 0.72) {
+              bw = bluffShare * 0.55 * cur.weight(c);
+            } else if (strength[c] < 0.25) {
+              bw = bluffShare * 0.3 * cur.weight(c);
+            }
           }
           cur.set(c, Math.min(1.0, Math.max(vw, bw)));
         }

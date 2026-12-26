@@ -24,7 +24,7 @@ export function Navbar() {
   const { fourColorDeck, toggleFourColorDeck } = usePreferences();
 
   return (
-    <header className="safe-top sticky top-0 z-40 border-b border-[var(--border)] bg-[#0e1217]/90 backdrop-blur-md">
+    <header className="safe-top sticky top-0 z-40 border-b border-[var(--border)] bg-[#0e1217]/90 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] backdrop-blur-md">
       <div className="mx-auto flex h-12 max-w-[1400px] items-center justify-between gap-3 px-3 sm:px-6 md:h-14">
         {/* Zone 1: Brand */}
         <Link

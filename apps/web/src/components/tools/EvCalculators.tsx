@@ -1,7 +1,7 @@
 "use client";
 
 import { EvMath } from "@holdem/poker-engine";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ToolsSubnav } from "./ToolsSubnav";
 
 interface SliderRowProps {
@@ -23,6 +23,26 @@ function SliderRow({
   unit = "",
   onChange,
 }: SliderRowProps) {
+  const [draft, setDraft] = useState(String(value));
+  const [editing, setEditing] = useState(false);
+
+  useEffect(() => {
+    if (!editing) {
+      setDraft(String(value));
+    }
+  }, [value, editing]);
+
+  const commit = () => {
+    const parsed = Number.parseFloat(draft);
+    if (Number.isFinite(parsed)) {
+      const clamped = Math.max(min, Math.min(max, parsed));
+      onChange(clamped);
+      setDraft(String(clamped));
+    } else {
+      setDraft(String(value));
+    }
+  };
+
   return (
     <div className="space-y-1">
       <div className="flex items-center justify-between gap-2 text-xs">
@@ -30,13 +50,28 @@ function SliderRow({
         <div className="flex items-center gap-1">
           <input
             type="number"
-            value={value}
+            value={draft}
             min={min}
             max={max}
             step={step}
+            onFocus={() => setEditing(true)}
             onChange={(e) => {
-              const v = Number(e.target.value);
-              if (!Number.isNaN(v)) onChange(Math.max(min, Math.min(max, v)));
+              setDraft(e.target.value);
+              const v = Number.parseFloat(e.target.value);
+              if (Number.isFinite(v) && v >= min && v <= max) {
+                onChange(v);
+              }
+            }}
+            onBlur={() => {
+              setEditing(false);
+              commit();
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                setEditing(false);
+                commit();
+                (e.target as HTMLInputElement).blur();
+              }
             }}
             className="w-20 rounded border border-[var(--border)] bg-[var(--panel-alt)] px-2 py-0.5 text-right font-mono text-xs text-white tabular-nums focus:border-[var(--accent)] focus:outline-none"
           />
@@ -64,7 +99,7 @@ const OUTS_PRESETS = [
   { label: "Gutshot", outs: 4 },
   { label: "OESD", outs: 8 },
   { label: "Flush", outs: 9 },
-  { label: "Pair+FD", outs: 12 },
+  { label: "FD+Gutshot", outs: 12 },
   { label: "Combo", outs: 15 },
 ] as const;
 
@@ -79,7 +114,10 @@ export function EvCalculators() {
   const reqEq = EvMath.requiredEquity(callAmt, callPot);
   const realizedEq = Math.min(1, (rawEqPct / 100) * rFactor);
   const evCall = EvMath.evCall(realizedEq, callPot, callAmt);
-  const mdfCall = EvMath.mdf(Math.max(0.01, callPot - callAmt), callAmt);
+  const potBeforeCallValid = callPot > callAmt;
+  const mdfCall = potBeforeCallValid
+    ? EvMath.mdf(callPot - callAmt, callAmt)
+    : null;
   const potOddsRatio = callAmt > 0 ? callPot / callAmt : 0;
 
   // Card 2: Bet / Semi-Bluff EV, Alpha & Polarized Ratio
@@ -205,20 +243,30 @@ export function EvCalculators() {
             <SliderRow
               label="Pot (incl. bet)"
               value={callPot}
-              min={0.5}
+              min={1}
               max={200}
               step={0.5}
               unit="BB"
-              onChange={setCallPot}
+              onChange={(v) => {
+                setCallPot(v);
+                if (callAmt >= v) {
+                  setCallAmt(Math.max(0.5, v - 0.5));
+                }
+              }}
             />
             <SliderRow
               label="Amount to Call"
               value={callAmt}
               min={0.5}
-              max={200}
+              max={199.5}
               step={0.5}
               unit="BB"
-              onChange={setCallAmt}
+              onChange={(v) => {
+                setCallAmt(v);
+                if (v >= callPot) {
+                  setCallPot(Math.min(200, v + 0.5));
+                }
+              }}
             />
             <SliderRow
               label="Raw Equity"
@@ -278,7 +326,7 @@ export function EvCalculators() {
                 <div className="font-mono text-base font-bold text-white tabular-nums">
                   {potOddsRatio.toFixed(2)}:1{" "}
                   <span className="text-xs font-normal text-[var(--gold)]">
-                    ({(mdfCall * 100).toFixed(1)}%)
+                    ({mdfCall !== null ? `${(mdfCall * 100).toFixed(1)}%` : "—"})
                   </span>
                 </div>
               </div>
@@ -298,7 +346,7 @@ export function EvCalculators() {
                 Bet / Semi-Bluff EV &amp; Bluff Ratio
               </h2>
               <p className="text-xs text-[var(--text-muted)]">
-                Alpha, break-even fold equity &amp; GTO polarized split
+                EV vs fold (compare vs checking if first to act) · alpha &amp; polarized ratio
               </p>
             </div>
             <span
@@ -308,7 +356,7 @@ export function EvCalculators() {
                   : "bg-[var(--red)]/15 text-[var(--red)]"
               }`}
             >
-              {evBet >= 0 ? "+" : ""}
+              EV vs Fold: {evBet >= 0 ? "+" : ""}
               {evBet.toFixed(2)} BB
             </span>
           </div>
@@ -585,7 +633,9 @@ export function EvCalculators() {
               </div>
             </div>
             <div>
-              <div className="text-[var(--text-muted)]">Break-Even Call Odds</div>
+              <div className="text-[var(--text-muted)]">
+                Break-Even Call Odds {onFlop ? "(All-In / 2 cards)" : "(1 card)"}
+              </div>
               <div className="font-mono text-sm font-bold text-[var(--text)] tabular-nums">
                 {exactHit > 0 ? `${((1 - exactHit) / exactHit).toFixed(2)} : 1` : "—"}
               </div>

@@ -76,10 +76,16 @@ export const Combos = {
   CLASS_COMBOS,
 
   index(cardA: number, cardB: number): number {
+    if (cardA === cardB) {
+      throw new Error(`Duplicate card in combo: ${cardA}`);
+    }
     return INDEX[cardA * 52 + cardB];
   },
 
   indexOfCards(a: Card, b: Card): number {
+    if (a.id === b.id) {
+      throw new Error(`Duplicate card in combo: ${a.toString()}`);
+    }
     return INDEX[a.id * 52 + b.id];
   },
 

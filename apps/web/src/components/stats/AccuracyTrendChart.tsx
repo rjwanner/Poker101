@@ -89,19 +89,24 @@ export function AccuracyTrendChart({
       return;
     }
     const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0) return;
     const relX = ((e.clientX - rect.left) / rect.width) * W;
     const t = Math.max(0, Math.min(1, (relX - PAD_L) / PLOT_W));
     setHoverIdx(Math.round(t * (n - 1)));
   };
 
-  const hIdx = hoverIdx !== null ? Math.max(0, Math.min(n - 1, hoverIdx)) : null;
-  const activeBucket = hIdx !== null ? buckets[hIdx] : null;
+  const hIdx =
+    hoverIdx !== null && Number.isFinite(hoverIdx)
+      ? Math.max(0, Math.min(n - 1, hoverIdx))
+      : null;
+  const activeBucket = hIdx !== null ? buckets[hIdx] ?? null : null;
 
   return (
     <div className="relative">
       <svg
         viewBox={`0 0 ${W} ${H}`}
-        className="h-auto w-full select-none"
+        className="h-auto w-full touch-pan-y select-none"
+        onPointerDown={handlePointerMove}
         onPointerMove={handlePointerMove}
         onPointerLeave={() => setHoverIdx(null)}
         role="img"

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import {
+  activeStreakDays,
   SKILL_LEVELS,
   type DailyTask,
   type TrainingProfile,
@@ -22,6 +23,7 @@ export function DailyPlanCard({
 }: DailyPlanCardProps) {
   const meta =
     SKILL_LEVELS.find((s) => s.id === profile.skillLevel) ?? SKILL_LEVELS[0];
+  const streak = activeStreakDays(profile);
   const doneCount = tasks.filter((t) => t.completed).length;
   const pct = tasks.length > 0 ? Math.round((doneCount / tasks.length) * 100) : 0;
   const allDone = tasks.length > 0 && doneCount === tasks.length;
@@ -38,9 +40,9 @@ export function DailyPlanCard({
           >
             {meta.label} · {profile.dailyMinutes}m
           </span>
-          {profile.streakDays > 0 && (
+          {streak > 0 && (
             <span className="rounded-full border border-[var(--gold)]/45 bg-[var(--gold)]/15 px-2.5 py-0.5 font-mono text-[10px] font-bold text-[#fde68a]">
-              🔥 {profile.streakDays}-day streak
+              🔥 {streak}-day streak
             </span>
           )}
         </div>
@@ -114,7 +116,7 @@ export function DailyPlanCard({
 
             <div className="min-w-0 flex-1">
               <div
-                className={`truncate text-xs font-bold sm:text-[13px] ${
+                className={`line-clamp-2 text-xs font-bold sm:text-[13px] ${
                   task.completed
                     ? "text-[var(--text-muted)] line-through"
                     : "text-white"
@@ -122,7 +124,7 @@ export function DailyPlanCard({
               >
                 {task.title}
               </div>
-              <div className="truncate text-[11px] text-[var(--text-muted)]">
+              <div className="line-clamp-2 text-[11px] text-[var(--text-muted)]">
                 {task.progressText ? `${task.progressText} · ` : ""}
                 {task.subtitle}
               </div>

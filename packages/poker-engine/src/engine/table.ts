@@ -312,6 +312,9 @@ export class Table {
   // ------------------------------------------------------------------ hand lifecycle
 
   startHand(): boolean {
+    if (this.inProgress) {
+      return false;
+    }
     const n = this.seatList.length;
     if (this.settingsObj.resetStacksEachHand) {
       const target = startingStackChips(this.settingsObj);
@@ -337,6 +340,18 @@ export class Table {
       }
     }
 
+    let playableCount = 0;
+    for (let i = 0; i < n; i++) {
+      if (this.seatList[i].stack > 0) {
+        playableCount++;
+      }
+    }
+    if (playableCount < 2) {
+      this.inProgress = false;
+      this.curActor = -1;
+      return false;
+    }
+
     this.activeAtHandStart = new Array(n).fill(false);
     this.activeCountAtStart = 0;
     for (let i = 0; i < n; i++) {
@@ -346,11 +361,6 @@ export class Table {
         this.activeAtHandStart[i] = true;
         this.activeCountAtStart++;
       }
-    }
-    if (this.activeCountAtStart < 2) {
-      this.inProgress = false;
-      this.curActor = -1;
-      return false;
     }
 
     this.handNum++;
@@ -415,11 +425,33 @@ export class Table {
       this.curActor < 0 ||
       this.canActCount() === 0 ||
       (this.canActCount() === 1 &&
-        this.seatList[this.curActor].streetBet >= this.curBet)
+        this.seatList[this.curActor].streetBet >=
+          this.maxOtherContestingStreetBet(this.curActor))
     ) {
       this.advanceAfterRound();
     }
     return true;
+  }
+
+  private maxOtherContestingStreetBet(seatIdx: number): number {
+    let maxBet = 0;
+    for (let i = 0; i < this.seatList.length; i++) {
+      const other = this.seatList[i];
+      if (other.index !== seatIdx && other.inHand() && other.streetBet > maxBet) {
+        maxBet = other.streetBet;
+      }
+    }
+    return maxBet;
+  }
+
+  private otherContestantHasChips(seatIdx: number): boolean {
+    for (let i = 0; i < this.seatList.length; i++) {
+      const other = this.seatList[i];
+      if (other.index !== seatIdx && other.inHand() && other.stack > 0) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private postBlind(
@@ -465,26 +497,33 @@ export class Table {
 
   legalActionsFor(seatIdx: number): LegalActions {
     const s = this.seatList[seatIdx];
-    const toCall = Math.max(0, this.curBet - s.streetBet);
+    if (!s.canAct()) {
+      return {
+        canCheck: false,
+        canCall: false,
+        callAmount: 0,
+        canRaise: false,
+        minRaiseTo: s.streetBet,
+        maxRaiseTo: s.streetBet,
+        isBet: false,
+        currentBet: this.curBet,
+        streetBet: s.streetBet,
+      };
+    }
+    const otherHasChips = this.otherContestantHasChips(seatIdx);
+    const effectiveCurBet = otherHasChips
+      ? this.curBet
+      : Math.min(this.curBet, this.maxOtherContestingStreetBet(seatIdx));
+    const toCall = Math.max(0, effectiveCurBet - s.streetBet);
     const canCheck = toCall === 0;
     const canCall = toCall > 0 && s.stack > 0;
     const callAmount = Math.min(toCall, s.stack);
-    let otherHasChips = false;
-    for (let i = 0; i < this.seatList.length; i++) {
-      const other = this.seatList[i];
-      if (other.index !== seatIdx && other.inHand() && other.stack > 0) {
-        otherHasChips = true;
-        break;
-      }
-    }
+    const minRaiseStep = Math.max(this.lastFullRaise, BIG_BLIND);
     const reopened =
-      !s.actedThisRound || s.fullRaiseCountSeen < this.fullRaiseCount;
+      !s.actedThisRound || this.curBet - s.lastActedBet >= minRaiseStep;
     const canRaise = s.stack > toCall && otherHasChips && reopened;
     const maxRaiseTo = s.streetBet + s.stack;
-    const minRaiseTo = Math.min(
-      maxRaiseTo,
-      this.curBet + Math.max(this.lastFullRaise, BIG_BLIND)
-    );
+    const minRaiseTo = Math.min(maxRaiseTo, this.curBet + minRaiseStep);
     const isBet = this.curBet === 0;
     return {
       canCheck,
@@ -494,7 +533,7 @@ export class Table {
       minRaiseTo,
       maxRaiseTo,
       isBet,
-      currentBet: this.curBet,
+      currentBet: effectiveCurBet,
       streetBet: s.streetBet,
     };
   }
@@ -506,7 +545,7 @@ export class Table {
     const s = this.seatList[this.curActor];
     const la = this.legalActionsFor(this.curActor);
     const potBefore = this.totalPot();
-    const toCallBefore = Math.max(0, this.curBet - s.streetBet);
+    const toCallBefore = la.callAmount;
     const postflop = this.curStreet !== "PREFLOP";
 
     let actualType: ActionType = type;
@@ -565,7 +604,9 @@ export class Table {
           return;
         }
         actualType = la.isBet ? "BET" : "RAISE";
-        let target = raiseTo;
+        let target = Number.isFinite(raiseTo)
+          ? Math.round(raiseTo)
+          : la.minRaiseTo;
         if (target >= la.maxRaiseTo) {
           target = la.maxRaiseTo;
         } else if (target < la.minRaiseTo) {
@@ -582,7 +623,9 @@ export class Table {
         if (prevCurrent === 0) {
           this.curBet = target;
           this.lastFullRaise = Math.max(BIG_BLIND, target);
-          this.fullRaiseCount++;
+          if (target >= BIG_BLIND) {
+            this.fullRaiseCount++;
+          }
         } else if (increment >= this.lastFullRaise) {
           this.curBet = target;
           this.lastFullRaise = increment;
@@ -612,6 +655,7 @@ export class Table {
 
     s.actedThisRound = true;
     s.fullRaiseCountSeen = this.fullRaiseCount;
+    s.lastActedBet = this.curBet;
 
     const action: Action = {
       seat: s.index,
@@ -656,6 +700,18 @@ export class Table {
     if (this.inHandCount() <= 1) {
       return true;
     }
+    const liveCount = this.canActCount();
+    if (liveCount === 0) {
+      return true;
+    }
+    if (liveCount === 1) {
+      for (let i = 0; i < this.seatList.length; i++) {
+        const s = this.seatList[i];
+        if (s.canAct()) {
+          return s.streetBet >= this.maxOtherContestingStreetBet(s.index);
+        }
+      }
+    }
     for (let i = 0; i < this.seatList.length; i++) {
       const s = this.seatList[i];
       if (s.canAct() && (!s.actedThisRound || s.streetBet < this.curBet)) {
@@ -685,6 +741,7 @@ export class Table {
       s.streetBet = 0;
       s.actedThisRound = false;
       s.fullRaiseCountSeen = 0;
+      s.lastActedBet = 0;
       if (!s.folded && !s.allIn) {
         s.lastActionText = "";
       }
@@ -747,12 +804,21 @@ export class Table {
           this.seatList[seatIdx].holeHi()
         )
       );
+      let deadLo = 0;
+      let deadHi = 0;
+      for (let sIdx = 0; sIdx < n; sIdx++) {
+        const other = this.seatList[sIdx];
+        if (other.inHand() && !p.eligible.includes(sIdx)) {
+          deadLo |= other.holeLo();
+          deadHi |= other.holeHi();
+        }
+      }
       const eq = EquityCalculator.calculate(
         specs,
         bm.lo,
         bm.hi,
-        0,
-        0,
+        deadLo,
+        deadHi,
         4000,
         { rng: createRng(this.rngObj.nextUint32()) }
       );
@@ -783,11 +849,33 @@ export class Table {
     };
     if (winner >= 0) {
       const w = this.seatList[winner];
-      w.stack += total;
+      let mainWin = total;
+      if (w.allIn) {
+        mainWin = 0;
+        for (let i = 0; i < n; i++) {
+          const s = this.seatList[i];
+          if (i === winner) {
+            mainWin += s.handCommitted;
+          } else if (s.handCommitted > w.handCommitted) {
+            const excess = s.handCommitted - w.handCommitted;
+            mainWin += w.handCommitted;
+            s.stack += excess;
+            res.awards.push({
+              seat: i,
+              amount: excess,
+              potName: "Uncalled Bet",
+              handDescription: "",
+            });
+          } else {
+            mainWin += s.handCommitted;
+          }
+        }
+      }
+      w.stack += mainWin;
       w.stats.handsWon++;
-      res.awards.push({
+      res.awards.unshift({
         seat: winner,
-        amount: total,
+        amount: mainWin,
         potName: "Main Pot",
         handDescription: "Uncontested",
       });
@@ -820,19 +908,48 @@ export class Table {
     }
 
     const potList = this.pots();
+    let maxComm = 0;
+    let secondMaxComm = 0;
+    for (let i = 0; i < n; i++) {
+      const c = this.seatList[i].handCommitted;
+      if (c >= maxComm) {
+        secondMaxComm = maxComm;
+        maxComm = c;
+      } else if (c > secondMaxComm) {
+        secondMaxComm = c;
+      }
+    }
     const gotPot = new Array<boolean>(n).fill(false);
+    const wonShowdown = new Array<boolean>(n).fill(false);
     for (let pIdx = 0; pIdx < potList.length; pIdx++) {
       const pot = potList[pIdx];
       const elig = pot.eligible;
       if (elig.length === 1) {
         const sIdx = elig[0];
+        const uncalledExcess = Math.max(
+          0,
+          this.seatList[sIdx].handCommitted - secondMaxComm
+        );
+        const refund = Math.min(pot.amount, uncalledExcess);
+        const uncontestedSide = pot.amount - refund;
         this.seatList[sIdx].stack += pot.amount;
-        res.awards.push({
-          seat: sIdx,
-          amount: pot.amount,
-          potName: "Uncalled Bet",
-          handDescription: "",
-        });
+        if (refund > 0) {
+          res.awards.push({
+            seat: sIdx,
+            amount: refund,
+            potName: "Uncalled Bet",
+            handDescription: "",
+          });
+        }
+        if (uncontestedSide > 0) {
+          gotPot[sIdx] = true;
+          res.awards.push({
+            seat: sIdx,
+            amount: uncontestedSide,
+            potName: pIdx === 0 ? "Main Pot" : `Side Pot ${pIdx}`,
+            handDescription: "Uncontested",
+          });
+        }
         continue;
       }
       let bestVal = -1;
@@ -856,6 +973,7 @@ export class Table {
         const won = share + (k < rem ? 1 : 0);
         this.seatList[wIdx].stack += won;
         gotPot[wIdx] = true;
+        wonShowdown[wIdx] = true;
         res.awards.push({
           seat: wIdx,
           amount: won,
@@ -867,6 +985,8 @@ export class Table {
     for (let i = 0; i < n; i++) {
       if (gotPot[i]) {
         this.seatList[i].stats.handsWon++;
+      }
+      if (wonShowdown[i]) {
         this.seatList[i].stats.wonAtShowdown++;
       }
     }

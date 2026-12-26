@@ -164,6 +164,10 @@ export const PreflopCharts = {
       notation = RFI_UTG9;
     } else if (heroPos === "UTG") {
       notation = RFI_UTG6;
+    } else if (heroPos === "BB") {
+      // BB cannot RFI; when facing limpers this serves as a polarized iso-raise baseline.
+      notation = RFI_HJ;
+      sizeBb = 3.5;
     } else {
       notation = RFI_HJ;
     }
@@ -222,7 +226,7 @@ export const PreflopCharts = {
       cls("A5s"), cls("A4s"), cls("A3s"), cls("A2s"), cls("KQs"), cls("KJs"),
       cls("KTs"), cls("QJs"), cls("QTs"), cls("JTs"), cls("J9s"), cls("T9s"),
       cls("87s"), cls("76s"), cls("65s"), cls("54s"), cls("K9s"), cls("Q9s"),
-      cls("KQo"), cls("AJo"), cls("ATo"), cls("KJo"), cls("A5o"), cls("A4o"),
+      cls("AQo"), cls("KQo"), cls("AJo"), cls("ATo"), cls("KJo"), cls("A5o"), cls("A4o"),
     ];
     for (let i = 0; i < bluffOrder.length; i++) {
       const c = bluffOrder[i];
@@ -335,7 +339,7 @@ export const PreflopCharts = {
     const cIdx = Combos.classOf(a, b);
     const raises = table.preflopRaises();
     const bb = table.bigBlind();
-    const currentBb = Math.floor(table.currentBet() / Math.max(1, bb));
+    const currentBb = table.currentBet() / Math.max(1, bb);
 
     let scenario: ChartScenario;
     let chart: PreflopChart;

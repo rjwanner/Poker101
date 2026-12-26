@@ -1,4 +1,4 @@
-import { evaluateMask, HandEvaluator } from "../core/handEvaluator";
+import { evaluateMask, HandEvaluator, straightHigh } from "../core/handEvaluator";
 import {
   bitCountMask,
   maskKey,
@@ -66,7 +66,8 @@ function compute(boardLo: number, boardHi: number): Float64Array {
   }
   sorted.sort();
 
-  const drawsMatter = bitCountMask(boardLo, boardHi) < 5;
+  const boardCount = bitCountMask(boardLo, boardHi);
+  const drawsMatter = boardCount < 5;
   const boardRanks = maskRanks(boardLo, boardHi);
 
   for (let i = 0; i < n; i++) {
@@ -82,6 +83,7 @@ function compute(boardLo: number, boardHi: number): Float64Array {
         Combos.MASK_HI[i],
         boardLo,
         boardHi,
+        boardCount,
         boardRanks,
         values[i]
       );
@@ -99,6 +101,7 @@ function drawFloor(
   holeHi: number,
   boardLo: number,
   boardHi: number,
+  boardCount: number,
   boardRanks: number,
   value: number
 ): number {
@@ -108,6 +111,7 @@ function drawFloor(
   }
   let fd = false;
   let nut = false;
+  let boardFlushSuitCount = 0;
   for (let s = 0; s < 4; s++) {
     const hs =
       s === 0
@@ -130,6 +134,7 @@ function drawFloor(
             : (boardHi >>> 13) & 0x1fff;
     if (POP13[hs] + POP13[bs] === 4) {
       fd = true;
+      boardFlushSuitCount = POP13[bs];
       const highestNotOnBoard = 31 - Math.clz32(~bs & 0x1fff);
       if ((hs & (1 << highestNotOnBoard)) !== 0) {
         nut = true;
@@ -140,26 +145,29 @@ function drawFloor(
   let outs = 0;
   if (!BoardTextureAnalyzer.hasStraight(all)) {
     for (let r = 0; r < 13; r++) {
-      if (
-        (all & (1 << r)) === 0 &&
-        BoardTextureAnalyzer.hasStraight(all | (1 << r)) &&
-        !BoardTextureAnalyzer.hasStraight(boardRanks | (1 << r))
-      ) {
-        outs++;
+      if ((all & (1 << r)) === 0) {
+        const bit = 1 << r;
+        if (straightHigh(all | bit) > straightHigh(boardRanks | bit)) {
+          outs++;
+        }
       }
     }
   }
+  const turnMult = boardCount === 4 ? 0.65 : 1.0;
   if (fd && outs > 0) {
-    return 0.75;
+    return 0.75 * turnMult;
   }
   if (fd) {
-    return nut ? 0.7 : 0.62;
+    if (boardFlushSuitCount >= 3 && !nut) {
+      return 0.45 * turnMult;
+    }
+    return (nut ? 0.7 : 0.62) * turnMult;
   }
   if (outs >= 2) {
-    return 0.55;
+    return 0.55 * turnMult;
   }
   if (outs === 1) {
-    return 0.38;
+    return 0.38 * turnMult;
   }
   return 0;
 }

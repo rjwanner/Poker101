@@ -98,4 +98,27 @@ describe("EquityCalculator & EvMath (SelfTest port)", () => {
     }
     expect(invested).toBeCloseTo(stack, 6);
   });
+
+  it("rejects overlapping board/dead cards, deck exhaustion, and river rule-of-2-and-4", () => {
+    const bm = Card.maskOf(Card.parseList("As9s2c"));
+    const dm = Card.maskOf(Card.parseList("As"));
+    expect(() =>
+      EquityCalculator.calculate(
+        [HandSpec.parse("KhKd"), HandSpec.parse("QcQd")],
+        bm.lo,
+        bm.hi,
+        dm.lo,
+        dm.hi,
+        500
+      )
+    ).toThrow(/board and dead/i);
+
+    const manyPlayers = Array.from({ length: 24 }, () => HandSpec.parse("random"));
+    expect(() =>
+      EquityCalculator.calculate(manyPlayers, 0, 0, 0, 0, 500)
+    ).toThrow(/not enough cards/i);
+
+    expect(EvMath.ruleOf2And4(9, 0)).toBe(0);
+    expect(EvMath.geometricFraction(-5, 10, 2)).toBe(0);
+  });
 });

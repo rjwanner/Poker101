@@ -235,7 +235,7 @@ export const LESSONS: readonly LessonDef[] = [
         bullets: [
           "Half-pot bet (50 into 100): call 50 to win 200 total -> need 25.0% equity (3:1 odds).",
           "Pot-size bet (100 into 100): call 100 to win 300 total -> need 33.3% equity (2:1 odds).",
-          "Third-pot bet (33 into 100): need 20.0% equity (4:1 odds).",
+          "Third-pot bet (33.3 into 100): need 20.0% equity (4:1 odds).",
         ],
       },
       {
@@ -456,7 +456,7 @@ export const LESSONS: readonly LessonDef[] = [
     ],
     takeaways: [
       "Judge every decision by EV in big blinds, never by whether the next card happened to bail you out.",
-      "Fold equity + showdown equity combine multiplicatively to make semi-bluffs highly profitable.",
+      "Fold equity and showdown equity combine via total expectation to make semi-bluffs highly profitable.",
       "Notice the Simulator grades every decision directly by EV Lost relative to the best evaluated line.",
     ],
     practiceCta: {
@@ -609,7 +609,7 @@ export const LESSONS: readonly LessonDef[] = [
         ],
         formula: "Geometric Fraction f = [ ((Pot + 2 × Stack) / Pot)^(1 / Streets) - 1 ] / 2",
         bullets: [
-          "Example: Pot = 6 BB, Stack = 97 BB, 3 streets remaining -> bet ~91% pot on flop, turn, and river to get all-in cleanly on the river.",
+          "Example: Pot = 6 BB, Stack = 97 BB, 3 streets remaining -> bet ~110.9% pot on flop, turn, and river to get all-in cleanly on the river.",
           "With 2 streets left and SPR 4.0 -> geometric sizing is 100% pot on both turn and river.",
         ],
       },

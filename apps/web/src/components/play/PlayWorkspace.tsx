@@ -114,19 +114,18 @@ export function PlayWorkspace() {
   const botTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoDealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const cancelWorkerRef = useRef<(() => void) | null>(null);
+  const activeJobRef = useRef<{ token: number; cancel: () => void } | null>(null);
+  const committedPendingRef = useRef(
+    new Map<number, { type: ActionType; amountTo: number; cancel: () => void }>()
+  );
   const logScrollRef = useRef<HTMLDivElement | null>(null);
   const handHistoryRef = useRef<HandHistoryExportData | null>(null);
+  const isEditingRaiseRef = useRef(false);
 
   const decisionTokenRef = useRef(0);
   const currentSnapshotRef = useRef<DecisionSnapshot | null>(null);
   const currentAdviceRef = useRef<Advice | null>(null);
   const adviceRevealedRef = useRef(false);
-  const pendingHeroRef = useRef<{
-    token: number;
-    type: ActionType;
-    amountTo: number;
-  } | null>(null);
 
   const [settings, setSettings] = useState<GameSettings>(() =>
     createDefaultSettings()
@@ -177,7 +176,7 @@ export function PlayWorkspace() {
     }, 4200);
   }, []);
 
-  const clearTimers = useCallback(() => {
+  const clearTimers = useCallback((cancelCommitted = false) => {
     if (botTimerRef.current) {
       clearTimeout(botTimerRef.current);
       botTimerRef.current = null;
@@ -190,8 +189,14 @@ export function PlayWorkspace() {
       clearTimeout(toastTimerRef.current);
       toastTimerRef.current = null;
     }
-    cancelWorkerRef.current?.();
-    cancelWorkerRef.current = null;
+    activeJobRef.current?.cancel();
+    activeJobRef.current = null;
+    if (cancelCommitted) {
+      for (const entry of committedPendingRef.current.values()) {
+        entry.cancel();
+      }
+      committedPendingRef.current.clear();
+    }
   }, []);
 
   const syncView = useCallback((tbl: Table, nextBanner?: string) => {
@@ -233,8 +238,12 @@ export function PlayWorkspace() {
       setHandRunning(false);
       setLegal(null);
       if (settingsRef.current.autoDeal) {
+        if (autoDealTimerRef.current) {
+          clearTimeout(autoDealTimerRef.current);
+        }
         const delay = Math.max(1200, settingsRef.current.botDelayMs * 2);
         autoDealTimerRef.current = setTimeout(() => {
+          autoDealTimerRef.current = null;
           startNewHandRef.current();
         }, delay);
       }
@@ -249,8 +258,12 @@ export function PlayWorkspace() {
     } else {
       setLegal(null);
       setStatus(`Waiting on ${tbl.seat(actor).name}...`);
+      if (botTimerRef.current) {
+        clearTimeout(botTimerRef.current);
+      }
       const delay = Math.max(20, settingsRef.current.botDelayMs);
       botTimerRef.current = setTimeout(() => {
+        botTimerRef.current = null;
         if (
           tableRef.current === tbl &&
           tbl.isHandInProgress() &&
@@ -263,6 +276,75 @@ export function PlayWorkspace() {
       }, delay);
     }
   }, [syncView]);
+
+  const launchDecisionEval = useCallback(
+    (snap: DecisionSnapshot, token: number) => {
+      activeJobRef.current?.cancel();
+      activeJobRef.current = null;
+      setAdvLoading(true);
+
+      const { promise, cancel } = evaluateDecisionWorker(
+        snap,
+        settingsRef.current.equityIterations
+      );
+      activeJobRef.current = { token, cancel };
+
+      promise
+        .then((adv) => {
+          if (activeJobRef.current?.token === token) {
+            activeJobRef.current = null;
+          }
+          const committed = committedPendingRef.current.get(token);
+          if (committed) {
+            committedPendingRef.current.delete(token);
+            const rec = Advisor.grade(adv, committed.type, committed.amountTo);
+            void appendDecision(rec);
+            triggerHaptic(
+              rec.grade === "BEST" || rec.grade === "GOOD" ? "success" : "warning"
+            );
+            showGradeToast(rec);
+            if (token === decisionTokenRef.current) {
+              setAdvLoading(false);
+              currentAdviceRef.current = adv;
+              setAdvSpot(adv.snapshot.spotLabel);
+              setAdvAdvice(adv);
+              setAdvGraded(rec);
+              setCanPeek(false);
+            }
+            return;
+          }
+
+          if (token === decisionTokenRef.current) {
+            setAdvLoading(false);
+            currentAdviceRef.current = adv;
+            if (settingsRef.current.advisorMode === "OFF") {
+              return;
+            }
+            if (adviceRevealedRef.current) {
+              setAdvSpot(adv.snapshot.spotLabel);
+              setAdvAdvice(adv);
+              setAdvGraded(null);
+              setCanPeek(false);
+            } else if (settingsRef.current.advisorMode === "AFTER_ACTION") {
+              setCanPeek(true);
+            }
+          }
+        })
+        .catch((err) => {
+          if (activeJobRef.current?.token === token) {
+            activeJobRef.current = null;
+          }
+          committedPendingRef.current.delete(token);
+          if (token === decisionTokenRef.current) {
+            setAdvLoading(false);
+            setAdvSpot(
+              `Advisor error: ${err instanceof Error ? err.message : String(err)}`
+            );
+          }
+        });
+    },
+    [showGradeToast]
+  );
 
   const beginHeroTurn = useCallback(() => {
     const tbl = tableRef.current;
@@ -283,12 +365,13 @@ export function PlayWorkspace() {
     currentSnapshotRef.current = snap;
     setSnapshotForAnalysis(snap);
     currentAdviceRef.current = null;
-    pendingHeroRef.current = null;
 
     const mode = settingsRef.current.advisorMode;
     adviceRevealedRef.current = mode === "LIVE";
 
     if (mode === "OFF") {
+      activeJobRef.current?.cancel();
+      activeJobRef.current = null;
       setAdvLoading(false);
       setCanPeek(false);
       setAdvSpot("Advisor is Off.");
@@ -307,58 +390,14 @@ export function PlayWorkspace() {
       setCanPeek(false);
     }
 
-    setAdvLoading(true);
-    cancelWorkerRef.current?.();
-    const { promise, cancel } = evaluateDecisionWorker(
-      snap,
-      settingsRef.current.equityIterations
-    );
-    cancelWorkerRef.current = cancel;
-
-    promise
-      .then((adv) => {
-        if (token === decisionTokenRef.current) {
-          setAdvLoading(false);
-          currentAdviceRef.current = adv;
-          if (adviceRevealedRef.current) {
-            setAdvSpot(adv.snapshot.spotLabel);
-            setAdvAdvice(adv);
-            setAdvGraded(null);
-            setCanPeek(false);
-          } else if (settingsRef.current.advisorMode === "AFTER_ACTION") {
-            setCanPeek(true);
-          }
-        }
-        const pending = pendingHeroRef.current;
-        if (pending && pending.token === token) {
-          const rec = Advisor.grade(adv, pending.type, pending.amountTo);
-          void appendDecision(rec);
-          triggerHaptic(
-            rec.grade === "BEST" || rec.grade === "GOOD" ? "success" : "warning"
-          );
-          showGradeToast(rec);
-          setAdvSpot(adv.snapshot.spotLabel);
-          setAdvAdvice(adv);
-          setAdvGraded(rec);
-          setCanPeek(false);
-          pendingHeroRef.current = null;
-        }
-      })
-      .catch((err) => {
-        if (token === decisionTokenRef.current) {
-          setAdvLoading(false);
-          setAdvSpot(
-            `Advisor error: ${err instanceof Error ? err.message : String(err)}`
-          );
-        }
-      });
-  }, [defaultRaiseTarget, showGradeToast]);
+    launchDecisionEval(snap, token);
+  }, [defaultRaiseTarget, launchDecisionEval]);
 
   beginHeroTurnRef.current = beginHeroTurn;
 
   const rebuildTable = useCallback(
     (nextSettings: GameSettings) => {
-      clearTimers();
+      clearTimers(true);
       const s = copySettings(nextSettings);
       settingsRef.current = s;
       setSettings(s);
@@ -483,6 +522,10 @@ export function PlayWorkspace() {
                 liveSeat.hole[1] ? liveSeat.hole[1].toString() : null,
               ];
             }
+            const uncalledTotal = res.awards
+              .filter((aw) => aw.potName === "Uncalled Bet")
+              .reduce((sum, aw) => sum + aw.amount, 0);
+            hh.totalPotBb = Math.max(0, (t.totalPot() - uncalledTotal) / bb);
             hh.awards = res.awards
               .filter((aw) => aw.potName !== "Uncalled Bet")
               .map((aw) => ({
@@ -523,13 +566,19 @@ export function PlayWorkspace() {
           });
           setSessionHandsCount((c) => c + 1);
 
-          let firstBanner = "";
+          const bannerParts: string[] = [];
           for (const aw of res.awards) {
             if (aw.potName === "Uncalled Bet") continue;
             const line = `${t.seat(aw.seat).name} wins ${Table.formatBb(aw.amount)} (${aw.potName})${aw.handDescription ? ` — ${aw.handDescription}` : ""}`;
             appendLog(`  * ${line}`);
-            if (!firstBanner) firstBanner = line;
+            bannerParts.push(
+              `${t.seat(aw.seat).name} (${Table.formatBb(aw.amount)})`
+            );
           }
+          const firstBanner =
+            bannerParts.length <= 1
+              ? bannerParts[0] ?? ""
+              : bannerParts.join(" · ");
           bannerRef.current = firstBanner;
           setBanner(firstBanner);
           setStatus(
@@ -544,7 +593,6 @@ export function PlayWorkspace() {
       trackerRef.current = tracker;
       currentSnapshotRef.current = null;
       currentAdviceRef.current = null;
-      pendingHeroRef.current = null;
 
       setLegal(null);
       setHandRunning(false);
@@ -569,11 +617,16 @@ export function PlayWorkspace() {
   const startNewHand = useCallback(() => {
     const tbl = tableRef.current;
     if (!tbl) return;
-    clearTimers();
+    clearTimers(false);
     bannerRef.current = "";
     setBanner("");
     setGradeToast(null);
-    pendingHeroRef.current = null;
+    currentSnapshotRef.current = null;
+    currentAdviceRef.current = null;
+    setAdvAdvice(null);
+    setAdvGraded(null);
+    setCanPeek(false);
+    setSnapshotForAnalysis(null);
     if (!tbl.startHand()) {
       setStatus("Not enough players with chips to deal.");
       return;
@@ -605,12 +658,15 @@ export function PlayWorkspace() {
           setAdvAdvice(currentAdviceRef.current);
           setAdvGraded(rec);
           setCanPeek(false);
-        } else {
-          pendingHeroRef.current = {
-            token: decisionTokenRef.current,
+        } else if (activeJobRef.current?.token === decisionTokenRef.current) {
+          // Detach from activeJobRef so startNewHand/beginHeroTurn won't cancel this committed grade
+          const job = activeJobRef.current;
+          activeJobRef.current = null;
+          committedPendingRef.current.set(job.token, {
             type,
             amountTo,
-          };
+            cancel: job.cancel,
+          });
         }
       }
 
@@ -634,7 +690,7 @@ export function PlayWorkspace() {
       if (idx === 5) {
         target = legal.maxRaiseTo;
       } else if (idx === 4) {
-        const eff = tbl.effectiveRemainingStack(0);
+        const eff = Math.max(0, tbl.effectiveRemainingStack(0) - legal.callAmount);
         const streets =
           tbl.street() === "PREFLOP" ? 3 : STREET_INFO[tbl.street()].streetsLeft;
         const geo = EvMath.geometricFraction(eff, Math.max(1.0, potAfter), streets);
@@ -652,9 +708,11 @@ export function PlayWorkspace() {
   useEffect(() => {
     if (initializedRef.current) return;
     initializedRef.current = true;
+    let cancelled = false;
 
     void (async () => {
       const saved = await loadGameSettings();
+      if (cancelled) return;
       const base = saved ? copySettings(saved) : createDefaultSettings();
 
       const pParam = Number(searchParams.get("players"));
@@ -681,7 +739,8 @@ export function PlayWorkspace() {
     })();
 
     return () => {
-      clearTimers();
+      cancelled = true;
+      clearTimers(true);
     };
   }, [clearTimers, rebuildTable, searchParams]);
 
@@ -693,20 +752,27 @@ export function PlayWorkspace() {
     }
   }, [logLines, sidebarTab]);
 
-  // Keep editable BB raise input synced to raiseTo
+  // Keep editable BB raise input synced to raiseTo (without clobbering active typing)
   useEffect(() => {
+    if (isEditingRaiseRef.current) return;
     if (legal?.canRaise) {
       const bbVal = raiseTo / (tableRef.current?.bigBlind() ?? 100);
-      setRaiseBbDraft(Number.isInteger(bbVal) ? String(bbVal) : bbVal.toFixed(1));
+      setRaiseBbDraft(
+        Number.isInteger(bbVal) ? String(bbVal) : String(Number(bbVal.toFixed(2)))
+      );
     } else {
       setRaiseBbDraft("");
     }
   }, [raiseTo, legal]);
 
-  // Keyboard shortcuts (F, C, R, N)
+  // Keyboard shortcuts (F, C, R, N, Escape)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (settingsOpen) return;
+      if (e.key === "Escape" && mobilePanelOpen && !settingsOpen && shareData === null) {
+        setMobilePanelOpen(false);
+        return;
+      }
+      if (settingsOpen || shareData !== null) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -728,7 +794,7 @@ export function PlayWorkspace() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [handRunning, heroAct, legal, raiseTo, settingsOpen, startNewHand]);
+  }, [handRunning, heroAct, legal, mobilePanelOpen, raiseTo, settingsOpen, shareData, startNewHand]);
 
   const handleAdvisorModeChange = (mode: AdvisorMode) => {
     const next = { ...settingsRef.current, advisorMode: mode };
@@ -738,17 +804,39 @@ export function PlayWorkspace() {
       tableRef.current.settings().advisorMode = mode;
     }
     void saveGameSettings(next);
-    if (mode === "LIVE" && currentAdviceRef.current) {
-      adviceRevealedRef.current = true;
-      setAdvSpot(currentAdviceRef.current.snapshot.spotLabel);
-      setAdvAdvice(currentAdviceRef.current);
-      setAdvGraded(null);
-      setCanPeek(false);
-    } else if (mode === "OFF") {
+    if (mode === "OFF") {
+      activeJobRef.current?.cancel();
+      activeJobRef.current = null;
+      adviceRevealedRef.current = false;
+      setAdvLoading(false);
       setCanPeek(false);
       setAdvSpot("Advisor is Off.");
       setAdvAdvice(null);
       setAdvGraded(null);
+    } else if (mode === "LIVE") {
+      adviceRevealedRef.current = true;
+      if (currentAdviceRef.current) {
+        setAdvSpot(currentAdviceRef.current.snapshot.spotLabel);
+        setAdvAdvice(currentAdviceRef.current);
+        setAdvGraded(null);
+        setCanPeek(false);
+      } else if (legal && currentSnapshotRef.current && !activeJobRef.current) {
+        setAdvSpot(`Analyzing ${currentSnapshotRef.current.spotLabel}...`);
+        setCanPeek(false);
+        launchDecisionEval(currentSnapshotRef.current, decisionTokenRef.current);
+      }
+    } else {
+      // AFTER_ACTION
+      adviceRevealedRef.current = false;
+      if (currentAdviceRef.current) {
+        setAdvAdvice(null);
+        setCanPeek(true);
+        setAdvSpot(`Your turn — ${currentAdviceRef.current.snapshot.spotLabel} (hint hidden)`);
+      } else if (legal && currentSnapshotRef.current && !activeJobRef.current) {
+        setAdvSpot(`Your turn — ${currentSnapshotRef.current.spotLabel} (hint hidden)`);
+        setCanPeek(false);
+        launchDecisionEval(currentSnapshotRef.current, decisionTokenRef.current);
+      }
     }
   };
 
@@ -832,20 +920,24 @@ export function PlayWorkspace() {
         actions: st.actions.slice(),
       })),
       awards: hh.awards.slice(),
-      latestGrade: advGraded
-        ? {
-            grade: advGraded.grade,
-            chosenLabel: advGraded.chosenLabel,
-            bestLabel: advGraded.bestLabel,
-            evLossBb: advGraded.evLossBb,
-          }
-        : null,
+      latestGrade:
+        advGraded && advGraded.handNumber === hh.handNumber
+          ? {
+              grade: advGraded.grade,
+              chosenLabel: advGraded.chosenLabel,
+              bestLabel: advGraded.bestLabel,
+              evLossBb: advGraded.evLossBb,
+            }
+          : null,
     };
     setShareData(snapshot);
   };
 
-  const activeSpeed =
-    SPEED_PRESETS.find((p) => p.ms === settings.botDelayMs) ?? SPEED_PRESETS[0];
+  const activeSpeed = SPEED_PRESETS.find((p) => p.ms === settings.botDelayMs) ?? {
+    label: `${settings.botDelayMs}ms`,
+    short: `${settings.botDelayMs}ms`,
+    ms: settings.botDelayMs,
+  };
 
   const latestLogLine = logLines.length > 0 ? logLines[logLines.length - 1] : null;
 
@@ -1174,10 +1266,10 @@ export function PlayWorkspace() {
               <div className="flex items-center gap-2">
                 <input
                   type="range"
-                  disabled={!legal || !legal.canRaise}
+                  disabled={!legal || !legal.canRaise || legal.minRaiseTo >= legal.maxRaiseTo}
                   min={legal?.minRaiseTo ?? 0}
                   max={legal?.maxRaiseTo ?? 100}
-                  step={50}
+                  step={1}
                   value={legal?.canRaise ? raiseTo : 0}
                   onChange={(e) => setRaiseTo(Number(e.target.value))}
                   className="min-w-0 flex-1 sm:w-40 sm:flex-none disabled:opacity-35"
@@ -1185,7 +1277,7 @@ export function PlayWorkspace() {
                 <div className="flex shrink-0 items-center overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--bg)]">
                   <button
                     type="button"
-                    disabled={!legal || !legal.canRaise}
+                    disabled={!legal || !legal.canRaise || legal.minRaiseTo >= legal.maxRaiseTo}
                     onClick={() => stepRaiseByBb(-0.5)}
                     className="flex h-8 w-8 items-center justify-center border-r border-[var(--border)] text-sm font-bold text-[var(--text)] active:bg-[var(--panel-alt)] disabled:opacity-35"
                     aria-label="Decrease raise by 0.5 BB"
@@ -1196,12 +1288,15 @@ export function PlayWorkspace() {
                     <input
                       type="number"
                       step="0.5"
-                      disabled={!legal || !legal.canRaise}
+                      disabled={!legal || !legal.canRaise || legal.minRaiseTo >= legal.maxRaiseTo}
                       value={raiseBbDraft}
+                      onFocus={() => {
+                        isEditingRaiseRef.current = true;
+                      }}
                       onChange={(e) => {
                         setRaiseBbDraft(e.target.value);
                         const v = Number.parseFloat(e.target.value);
-                        if (legal?.canRaise && !Number.isNaN(v)) {
+                        if (legal?.canRaise && Number.isFinite(v)) {
                           const bb = tableRef.current?.bigBlind() ?? 100;
                           setRaiseTo(
                             clamp(
@@ -1212,9 +1307,13 @@ export function PlayWorkspace() {
                           );
                         }
                       }}
-                      onBlur={commitRaiseBbDraft}
+                      onBlur={() => {
+                        isEditingRaiseRef.current = false;
+                        commitRaiseBbDraft();
+                      }}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") {
+                          isEditingRaiseRef.current = false;
                           commitRaiseBbDraft();
                           (e.target as HTMLInputElement).blur();
                         }
@@ -1229,7 +1328,7 @@ export function PlayWorkspace() {
                   </div>
                   <button
                     type="button"
-                    disabled={!legal || !legal.canRaise}
+                    disabled={!legal || !legal.canRaise || legal.minRaiseTo >= legal.maxRaiseTo}
                     onClick={() => stepRaiseByBb(0.5)}
                     className="flex h-8 w-8 items-center justify-center border-l border-[var(--border)] text-sm font-bold text-[var(--text)] active:bg-[var(--panel-alt)] disabled:opacity-35"
                     aria-label="Increase raise by 0.5 BB"
@@ -1262,7 +1361,9 @@ export function PlayWorkspace() {
               >
                 <span className="truncate">
                   {legal && !legal.canCheck
-                    ? `Call ${Table.formatBb(legal.callAmount)}`
+                    ? legal.callAmount >= (tableState?.seats[0]?.stack ?? Number.POSITIVE_INFINITY)
+                      ? `Call All-In ${Table.formatBb(legal.callAmount)}`
+                      : `Call ${Table.formatBb(legal.callAmount)}`
                     : "Check"}
                 </span>
                 <kbd className="kbd-chip hidden sm:inline-flex">C</kbd>

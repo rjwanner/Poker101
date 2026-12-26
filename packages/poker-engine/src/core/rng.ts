@@ -62,10 +62,16 @@ export class SeededRng implements Rng {
   }
 
   nextInt(bound: number): number {
-    if (bound <= 0) {
-      throw new RangeError(`bound must be positive, got ${bound}`);
+    if (!Number.isInteger(bound) || bound <= 0 || bound > 0x100000000) {
+      throw new RangeError(`bound must be a positive 32-bit integer, got ${bound}`);
     }
-    return Math.floor(this.nextDouble() * bound);
+    if (bound === 1) return 0;
+    const limit = 0x100000000 - (0x100000000 % bound);
+    let r: number;
+    do {
+      r = this.nextUint32();
+    } while (r >= limit);
+    return r % bound;
   }
 }
 

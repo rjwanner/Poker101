@@ -3,10 +3,13 @@ import {
   Advisor,
   BotPlayer,
   BotProfile,
+  Card,
+  Combos,
   createDefaultSettings,
   createRng,
   EvMath,
   PreflopCharts,
+  Range,
   RangeTracker,
   SessionTracker,
   Table,
@@ -194,5 +197,75 @@ describe("Bot calibration, preflop chart sanity, Advisor & Session CSV", () => {
     expect(adv3.requiredEquity).toBeCloseTo(1.5 / 5.5, 3);
     expect(adv3.mdf).toBeCloseTo(1.5 / 4.0, 3);
     expect(adv3.alpha).toBeCloseTo(2.5 / 4.0, 3);
+  });
+
+  it("recommends raising AA/AKs from UTG, folding 72o, and uses rFactor=1.0 on all-in calls", () => {
+    for (const [hand, n, shouldRaise] of [
+      ["AsAh", 6, true],
+      ["AsKs", 6, true],
+      ["7c2d", 6, false],
+      ["AsAh", 9, true],
+    ] as const) {
+      const gs = createDefaultSettings({ numPlayers: n, startingStackBb: 100 });
+      const tbl = new Table(gs, createRng(1));
+      const rt = new RangeTracker();
+      tbl.addListener(rt);
+      tbl.startHand();
+      const utg = tbl.actingSeat();
+      tbl.seat(utg).hole[0] = Card.parse(hand.slice(0, 2));
+      tbl.seat(utg).hole[1] = Card.parse(hand.slice(2, 4));
+      const adv = Advisor.evaluate(Advisor.snapshot(tbl, rt, utg), 3000);
+      if (shouldRaise) {
+        expect(adv.bestOption.type).toBe("RAISE");
+        expect(adv.bestOption.evBb).toBeGreaterThan(0);
+      } else {
+        expect(adv.bestOption.type).toBe("FOLD");
+      }
+    }
+
+    // All-in call must use equity realization = 1.0 (not 0.86 OOP discount)
+    const hu = createDefaultSettings({ numPlayers: 2, startingStackBb: 20 });
+    const tAll = new Table(hu, createRng(7));
+    const rtAll = new RangeTracker();
+    tAll.addListener(rtAll);
+    tAll.startHand();
+    tAll.applyAction("RAISE", 2000); // SB shoves 20 BB
+    const bb = tAll.actingSeat();
+    tAll.seat(bb).hole[0] = Card.parse("Js");
+    tAll.seat(bb).hole[1] = Card.parse("Jd");
+    const advAll = Advisor.evaluate(Advisor.snapshot(tAll, rtAll, bb), 2000);
+    expect(advAll.rFactor).toBeCloseTo(1.0, 6);
+    expect(advAll.realizedEquity).toBeCloseTo(advAll.equity, 6);
+
+    // Custom 50 BB open-raise with AA is evaluated directly (not snapped to 3.5 BB!)
+    const gs6 = createDefaultSettings({ numPlayers: 6, startingStackBb: 100 });
+    const tblC = new Table(gs6, createRng(1));
+    const rtC = new RangeTracker();
+    tblC.addListener(rtC);
+    tblC.startHand();
+    const u = tblC.actingSeat();
+    tblC.seat(u).hole[0] = Card.parse("As");
+    tblC.seat(u).hole[1] = Card.parse("Ah");
+    const advC = Advisor.evaluate(Advisor.snapshot(tblC, rtC, u), 2000);
+    const rec50 = Advisor.grade(advC, "RAISE", 5000);
+    expect(rec50.chosenLabel).toBe("Raise 50.0 BB");
+    expect(rec50.chosenEvBb).toBeLessThan(5.0);
+  });
+
+  it("fixes Range.parse percent weights, diagonal ranges, 10-combos, and handStrengthData inversions", () => {
+    const r1 = Range.parse("AKs:1%");
+    expect(r1.weight(Combos.index(Card.parse("As").id, Card.parse("Ks").id))).toBeCloseTo(0.01, 9);
+
+    const rDiag = Range.parse("87s-54s");
+    expect(rDiag.combos()).toBeCloseTo(16, 9);
+
+    const r10 = Range.parse("As10s");
+    expect(r10.combos()).toBeCloseTo(1, 9);
+
+    expect(() => Range.parse("foo%")).toThrow();
+    expect(() => Range.parse("A5s-A2o")).toThrow();
+
+    const top3 = Range.parse("top3%");
+    expect(top3.weight(Combos.index(Card.parse("As").id, Card.parse("Ks").id))).toBeGreaterThan(0.5);
   });
 });
