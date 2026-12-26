@@ -55,16 +55,19 @@ export function SettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 backdrop-blur-xs sm:items-center sm:p-4"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-label="Table and Trainer Settings"
     >
       <div
-        className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5 shadow-2xl"
+        className="animate-sheet-up max-h-[88dvh] w-full max-w-2xl overflow-y-auto rounded-t-2xl border border-[var(--border)] bg-[var(--panel)] p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-2xl sm:max-h-[90vh] sm:rounded-xl sm:p-5 sm:pb-5"
         onClick={(e) => e.stopPropagation()}
       >
+        <div className="mb-2 flex justify-center sm:hidden">
+          <span className="h-1 w-10 rounded-full bg-white/25" />
+        </div>
         <div className="mb-4 flex items-center justify-between gap-2 border-b border-[var(--border)] pb-3">
           <div>
             <h2 className="text-base font-bold text-white">

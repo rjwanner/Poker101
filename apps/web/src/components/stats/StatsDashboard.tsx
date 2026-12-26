@@ -368,8 +368,8 @@ export function StatsDashboard() {
       </div>
 
       {/* Center: Chart + 3 Breakdown Cards */}
-      <div className="grid gap-5 lg:grid-cols-12">
-        <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-4 lg:col-span-8">
+      <div className="grid min-w-0 gap-4 sm:gap-5 lg:grid-cols-12">
+        <section className="min-w-0 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-3.5 sm:p-4 lg:col-span-8">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
               Cumulative Winnings vs All-In EV (BB)
@@ -389,7 +389,7 @@ export function StatsDashboard() {
           />
         </section>
 
-        <div className="space-y-4 lg:col-span-4">
+        <div className="min-w-0 space-y-4 lg:col-span-4">
           {/* HUD vs GTO Baseline */}
           <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-4">
             <h2 className="mb-2.5 text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
@@ -552,7 +552,67 @@ export function StatsDashboard() {
           </div>
         </div>
 
-        <div className="max-h-72 overflow-auto rounded-lg border border-[var(--border)] bg-[var(--bg)]/50">
+        {/* Mobile tappable decision cards */}
+        <div className="max-h-96 space-y-2 overflow-y-auto md:hidden">
+          {filteredDecisions.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-[var(--border)] py-6 text-center text-xs text-[var(--text-muted)]">
+              {decisions.length === 0
+                ? "No graded decisions yet. Play hands with Advisor enabled."
+                : "No decisions match the current filter."}
+            </div>
+          ) : (
+            filteredDecisions.map((d) => (
+              <button
+                key={d.id}
+                type="button"
+                onClick={() =>
+                  setSelectedId((cur) => (cur === d.id ? null : d.id))
+                }
+                className={`w-full rounded-xl border p-3 text-left text-xs transition-colors ${
+                  selectedId === d.id
+                    ? "border-[var(--accent)]/70 bg-[var(--accent)]/12"
+                    : "border-[var(--border)] bg-[var(--bg)]/60"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-1.5 font-mono text-[11px]">
+                    <span className="text-[var(--text-muted)]">#{d.handNumber}</span>
+                    <span className="font-sans text-[var(--text)]">
+                      {STREET_INFO[d.street].label}
+                    </span>
+                    <span className="rounded bg-[var(--panel-alt)] px-1 py-px font-bold text-[var(--accent)]">
+                      {d.position}
+                    </span>
+                  </div>
+                  <span
+                    className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-bold uppercase ${gradeBadgeStyle(
+                      d.grade
+                    )}`}
+                  >
+                    {GRADE_META[d.grade].label}
+                  </span>
+                </div>
+                <div className="mt-1.5 flex items-center justify-between gap-2 font-mono text-xs">
+                  <span className="truncate text-white">
+                    {d.holeText}
+                    {d.boardText ? ` · ${d.boardText}` : ""}
+                  </span>
+                  <span className="shrink-0 font-bold text-white tabular-nums">
+                    −{d.evLossBb.toFixed(2)} BB
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+                  <span className="truncate">You: {d.chosenLabel}</span>
+                  <span className="truncate text-[var(--green)]">
+                    Best: {d.bestLabel}
+                  </span>
+                </div>
+              </button>
+            ))
+          )}
+        </div>
+
+        <div className="hidden max-h-72 overflow-auto rounded-lg border border-[var(--border)] bg-[var(--bg)]/50 md:block">
           <table className="w-full min-w-[700px] text-left text-xs">
             <thead className="sticky top-0 bg-[var(--panel-alt)] text-[var(--text-muted)]">
               <tr>

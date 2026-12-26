@@ -495,7 +495,7 @@ function BoardTextureSandboxWidget() {
 
       <div className="flex flex-wrap items-center gap-5 rounded-lg border border-[var(--border)] bg-[var(--bg)]/60 p-4">
         <CardStrip cards={board} size="md" />
-        <div className="min-w-[200px] flex-1 space-y-1.5 text-xs">
+        <div className="min-w-0 flex-1 space-y-1.5 text-xs sm:min-w-[200px]">
           <div className="flex items-center justify-between">
             <span className="font-bold text-white">
               {tex.label} · {tex.suitText}

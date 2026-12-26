@@ -9,6 +9,7 @@ import {
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { RangeGrid } from "../poker/RangeGrid";
+import { ToolsSubnav } from "./ToolsSubnav";
 
 const TABLE_SIZES = [2, 3, 4, 5, 6, 7, 8, 9] as const;
 const SCENARIOS: readonly ChartScenario[] = [
@@ -79,12 +80,14 @@ export function PreflopChartsViewer() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-4 sm:space-y-6">
+      <ToolsSubnav />
+
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
+        <h1 className="text-xl font-bold tracking-tight text-white sm:text-3xl">
           Preflop GTO Charts (100bb NLHE)
         </h1>
-        <p className="mt-1 text-sm text-[var(--text-muted)]">
+        <p className="mt-1 text-xs text-[var(--text-muted)] sm:text-sm">
           Approximated 100bb preflop ranges across 2–9 handed tables for Raise-First-In, Facing Open, Facing 3-Bet, and Facing 4-Bet+.
         </p>
       </div>
@@ -177,9 +180,16 @@ export function PreflopChartsViewer() {
         )}
       </section>
 
+      {/* Compact mobile summary ribbon */}
+      <div className="card-surface flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-[11px] font-mono tabular-nums lg:hidden">
+        <span className="text-[#e06a6a]">Raise {raisePct.toFixed(1)}%</span>
+        <span className="text-[#4ec88a]">Call {callPct.toFixed(1)}%</span>
+        <span className="text-[var(--text-muted)]">Fold {foldPct.toFixed(1)}%</span>
+      </div>
+
       {/* Main Split: Grid + Sidebar */}
-      <div className="grid gap-5 lg:grid-cols-12">
-        <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-4 lg:col-span-7">
+      <div className="grid min-w-0 gap-4 sm:gap-5 lg:grid-cols-12">
+        <section className="min-w-0 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-2.5 sm:p-4 lg:col-span-7">
           <RangeGrid mode="chart" chart={chart} />
           <div className="mt-3 flex flex-wrap items-center justify-center gap-5 text-xs text-[var(--text-muted)]">
             <span className="inline-flex items-center gap-1.5">
@@ -194,7 +204,7 @@ export function PreflopChartsViewer() {
           </div>
         </section>
 
-        <aside className="space-y-4 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5 lg:col-span-5">
+        <aside className="min-w-0 space-y-4 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-4 sm:p-5 lg:col-span-5">
           <div>
             <h2 className="text-lg font-bold text-white">{chart.title}</h2>
             <p className="mt-1 text-xs text-[var(--text-muted)]">{chart.note}</p>

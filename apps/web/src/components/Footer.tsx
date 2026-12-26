@@ -2,8 +2,8 @@ import Link from "next/link";
 
 export function Footer() {
   return (
-    <footer className="mt-10 border-t border-[var(--border)] bg-[#0f1318]">
-      <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-4 pt-5 pb-20 text-xs text-[var(--text-muted)] sm:flex-row sm:px-6 md:pb-5">
+    <footer className="mt-10 hidden border-t border-[var(--border)] bg-[#0f1318] md:block">
+      <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-4 py-5 text-xs text-[var(--text-muted)] sm:flex-row sm:px-6">
         <p>
           <span className="font-semibold text-[var(--text)]">HoldemLab</span> · Free play-money Texas Hold&apos;em educational simulator &amp; EV/GTO math trainer. No real-money wagering.
         </p>

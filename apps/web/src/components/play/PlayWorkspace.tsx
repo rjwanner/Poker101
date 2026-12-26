@@ -38,16 +38,18 @@ import { AdvisorPanel } from "./AdvisorPanel";
 import {
   extractTableViewState,
   PokerTableView,
+  type GradeToastData,
   type TableViewState,
 } from "./PokerTableView";
 import { SettingsModal } from "./SettingsModal";
 
-const PRESET_NAMES = ["33%", "50%", "75%", "Pot", "Geo", "All-In"] as const;
+const PRESET_NAMES = ["33%", "50%", "75%", "Pot", "Geo", "All"] as const;
 const SPEED_PRESETS = [
-  { label: "Normal", ms: 650 },
-  { label: "Fast", ms: 180 },
-  { label: "Instant", ms: 20 },
+  { label: "Normal", short: "1×", ms: 650 },
+  { label: "Fast", short: "3×", ms: 180 },
+  { label: "Instant", short: "⚡", ms: 20 },
 ] as const;
+const ADVISOR_MODES: readonly AdvisorMode[] = ["LIVE", "AFTER_ACTION", "OFF"];
 
 interface HeroStatsSnapshot {
   vpipHands: number;
@@ -109,6 +111,7 @@ export function PlayWorkspace() {
 
   const botTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoDealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cancelWorkerRef = useRef<(() => void) | null>(null);
   const logScrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -138,6 +141,7 @@ export function PlayWorkspace() {
   const [sessionHandsCount, setSessionHandsCount] = useState(0);
   const [sidebarTab, setSidebarTab] = useState<"advisor" | "log">("advisor");
   const [mobilePanelOpen, setMobilePanelOpen] = useState(false);
+  const [gradeToast, setGradeToast] = useState<GradeToastData | null>(null);
 
   // Advisor UI state
   const [advSpot, setAdvSpot] = useState("Press New Hand to start.");
@@ -150,6 +154,22 @@ export function PlayWorkspace() {
 
   const initializedRef = useRef(false);
 
+  const showGradeToast = useCallback((rec: DecisionRecord) => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setGradeToast({
+      grade: rec.grade,
+      chosenLabel: rec.chosenLabel,
+      evLossBb: rec.evLossBb,
+    });
+    toastTimerRef.current = setTimeout(() => {
+      setGradeToast(null);
+      toastTimerRef.current = null;
+    }, 3200);
+  }, []);
+
   const clearTimers = useCallback(() => {
     if (botTimerRef.current) {
       clearTimeout(botTimerRef.current);
@@ -158,6 +178,10 @@ export function PlayWorkspace() {
     if (autoDealTimerRef.current) {
       clearTimeout(autoDealTimerRef.current);
       autoDealTimerRef.current = null;
+    }
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
     }
     cancelWorkerRef.current?.();
     cancelWorkerRef.current = null;
@@ -305,6 +329,7 @@ export function PlayWorkspace() {
           triggerHaptic(
             rec.grade === "BEST" || rec.grade === "GOOD" ? "success" : "warning"
           );
+          showGradeToast(rec);
           setAdvSpot(adv.snapshot.spotLabel);
           setAdvAdvice(adv);
           setAdvGraded(rec);
@@ -320,7 +345,7 @@ export function PlayWorkspace() {
           );
         }
       });
-  }, [defaultRaiseTarget]);
+  }, [defaultRaiseTarget, showGradeToast]);
 
   beginHeroTurnRef.current = beginHeroTurn;
 
@@ -435,6 +460,7 @@ export function PlayWorkspace() {
     clearTimers();
     bannerRef.current = "";
     setBanner("");
+    setGradeToast(null);
     pendingHeroRef.current = null;
     if (!tbl.startHand()) {
       setStatus("Not enough players with chips to deal.");
@@ -462,6 +488,7 @@ export function PlayWorkspace() {
           triggerHaptic(
             rec.grade === "BEST" || rec.grade === "GOOD" ? "success" : "warning"
           );
+          showGradeToast(rec);
           setAdvSpot(currentAdviceRef.current.snapshot.spotLabel);
           setAdvAdvice(currentAdviceRef.current);
           setAdvGraded(rec);
@@ -483,7 +510,7 @@ export function PlayWorkspace() {
       tbl.applyAction(type, amountTo);
       advanceLoop();
     },
-    [advanceLoop]
+    [advanceLoop, showGradeToast]
   );
 
   const applyPreset = useCallback(
@@ -653,6 +680,36 @@ export function PlayWorkspace() {
     setRaiseBbDraft(Number.isInteger(synced) ? String(synced) : synced.toFixed(1));
   };
 
+  const stepRaiseByBb = (deltaBb: number) => {
+    if (!legal?.canRaise) return;
+    const bb = tableRef.current?.bigBlind() ?? 100;
+    const next = clamp(
+      Math.round(raiseTo + deltaBb * bb),
+      legal.minRaiseTo,
+      legal.maxRaiseTo
+    );
+    setRaiseTo(next);
+  };
+
+  const cycleSpeed = () => {
+    const idx = SPEED_PRESETS.findIndex((p) => p.ms === settings.botDelayMs);
+    const next = SPEED_PRESETS[(idx + 1) % SPEED_PRESETS.length];
+    handleSpeedChange(next.ms);
+  };
+
+  const cycleAdvisorMode = () => {
+    const idx = ADVISOR_MODES.indexOf(settings.advisorMode);
+    handleAdvisorModeChange(ADVISOR_MODES[(idx + 1) % ADVISOR_MODES.length]);
+  };
+
+  const openAdvisorView = () => {
+    setSidebarTab("advisor");
+    setMobilePanelOpen(true);
+  };
+
+  const activeSpeed =
+    SPEED_PRESETS.find((p) => p.ms === settings.botDelayMs) ?? SPEED_PRESETS[0];
+
   const latestLogLine = logLines.length > 0 ? logLines[logLines.length - 1] : null;
 
   const raiseLabel =
@@ -662,10 +719,153 @@ export function PlayWorkspace() {
         : `${legal.isBet ? "Bet" : "Raise"} ${Table.formatBb(raiseTo)}`
       : "Raise";
 
+  const sidebarContent = (
+    <>
+      {/* Segmented Tab Header */}
+      <div className="shrink-0 border-b border-[var(--border)] bg-[var(--panel-alt)]/50 p-2">
+        <div className="flex items-center gap-2">
+          <div
+            className="grid flex-1 grid-cols-2 gap-1 rounded-lg bg-[var(--bg)]/70 p-0.5"
+            role="tablist"
+            aria-label="Side panel"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={sidebarTab === "advisor"}
+              onClick={() => setSidebarTab("advisor")}
+              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-all ${
+                sidebarTab === "advisor"
+                  ? "bg-[var(--panel-alt)] text-white shadow-sm ring-1 ring-white/10"
+                  : "text-[var(--text-muted)] hover:text-white"
+              }`}
+            >
+              Advisor
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={sidebarTab === "log"}
+              onClick={() => setSidebarTab("log")}
+              className={`inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-all ${
+                sidebarTab === "log"
+                  ? "bg-[var(--panel-alt)] text-white shadow-sm ring-1 ring-white/10"
+                  : "text-[var(--text-muted)] hover:text-white"
+              }`}
+            >
+              <span>Hand Log</span>
+              {logLines.length > 0 && (
+                <span className="rounded-full bg-[var(--accent)]/20 px-1.5 py-px font-mono text-[10px] text-[var(--accent)] tabular-nums">
+                  {logLines.length}
+                </span>
+              )}
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMobilePanelOpen(false)}
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--bg)]/70 text-xs text-[var(--text-muted)] xl:hidden"
+            aria-label="Close panel"
+          >
+            ✕
+          </button>
+        </div>
+      </div>
+
+      {/* Tab Content */}
+      <div className="min-h-0 flex-1 overflow-hidden">
+        {sidebarTab === "advisor" ? (
+          <AdvisorPanel
+            spotText={advSpot}
+            loading={advLoading}
+            advice={advAdvice}
+            gradedRecord={advGraded}
+            snapshotForAnalysis={snapshotForAnalysis}
+            canPeek={canPeek}
+            onPeek={handlePeek}
+          />
+        ) : (
+          <div className="flex h-full min-h-0 flex-col p-3">
+            <div
+              ref={logScrollRef}
+              className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--bg)] p-3 font-mono text-[11px] leading-relaxed text-[var(--text)]"
+            >
+              {logLines.length === 0 ? (
+                <div className="text-[var(--text-muted)]">
+                  Action history will appear here once you deal a hand.
+                </div>
+              ) : (
+                logLines.map((line, i) => (
+                  <div
+                    key={i}
+                    className={
+                      line.startsWith("---")
+                        ? "mt-1 font-bold text-[var(--accent)] first:mt-0"
+                        : line.startsWith("==")
+                          ? "mt-1 font-bold text-[var(--gold)]"
+                          : line.startsWith("  *")
+                            ? "font-semibold text-[var(--green)]"
+                            : ""
+                    }
+                  >
+                    {line}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </>
+  );
+
   return (
-    <div className="space-y-3">
-      {/* Toolbar */}
-      <div className="card-surface flex flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-2.5">
+    <div className="min-w-0 space-y-2 sm:space-y-3">
+      {/* Slim 1-Row Mobile HUD Bar */}
+      <div className="card-surface flex items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 xl:hidden">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--panel-alt)] text-sm text-[var(--text)]"
+            aria-label="Table settings"
+          >
+            ⚙
+          </button>
+          <button
+            type="button"
+            onClick={cycleSpeed}
+            className="h-8 shrink-0 rounded-lg border border-[var(--border)] bg-[var(--panel-alt)] px-2.5 font-mono text-[11px] font-bold text-white"
+            title="Cycle simulation speed"
+          >
+            {activeSpeed.short}
+          </button>
+          <button
+            type="button"
+            onClick={cycleAdvisorMode}
+            className="h-8 shrink-0 rounded-lg border border-[var(--border)] bg-[var(--panel-alt)] px-2.5 text-[11px] font-semibold text-[var(--text)]"
+            title="Cycle advisor mode"
+          >
+            {settings.advisorMode === "LIVE"
+              ? "Live"
+              : settings.advisorMode === "AFTER_ACTION"
+                ? "After"
+                : "Off"}
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={openAdvisorView}
+          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--accent)]/50 bg-[var(--accent)]/15 px-2.5 text-[11px] font-semibold text-[var(--accent)]"
+        >
+          <span>{advGraded ? advGraded.grade : advAdvice ? "EV" : "Advisor"}</span>
+          <span className="opacity-70">▲</span>
+        </button>
+      </div>
+
+      {/* Desktop Toolbar */}
+      <div className="card-surface hidden flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-2.5 xl:flex">
         <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
@@ -674,7 +874,9 @@ export function PlayWorkspace() {
             className="inline-flex items-center gap-2 rounded-lg bg-[var(--green)] px-4 py-1.5 text-xs font-bold text-[#0c1a12] shadow-sm transition-all hover:bg-[#38c97f] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45"
           >
             <span>New Hand</span>
-            <kbd className="rounded bg-black/15 px-1 py-px font-mono text-[10px]">N</kbd>
+            <kbd className="rounded bg-black/15 px-1 py-px font-mono text-[10px]">
+              N
+            </kbd>
           </button>
 
           <button
@@ -740,28 +942,31 @@ export function PlayWorkspace() {
       </div>
 
       {/* Main Split: Table + Controls | Fixed-Height Tabbed Sidebar */}
-      <div className="grid gap-4 xl:grid-cols-12">
-        <div className="flex flex-col gap-3 xl:col-span-8">
+      <div className="grid min-w-0 gap-2.5 xl:grid-cols-12 xl:gap-4">
+        <div className="flex min-w-0 flex-col gap-2 sm:gap-3 xl:col-span-8">
           {tableState ? (
             <PokerTableView
               state={tableState}
               canDeal={!handRunning}
               onDeal={startNewHand}
+              gradeToast={gradeToast}
+              onOpenAdvisor={openAdvisorView}
+              onDismissToast={() => setGradeToast(null)}
             />
           ) : (
-            <div className="card-surface flex h-[380px] items-center justify-center rounded-2xl text-sm text-[var(--text-muted)]">
+            <div className="card-surface flex h-[370px] items-center justify-center rounded-2xl text-sm text-[var(--text-muted)]">
               Loading table...
             </div>
           )}
 
           {/* Subtle 1-line latest action ticker */}
-          <div className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-[var(--panel)]/70 px-3 py-1.5 text-[11px]">
+          <div className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--panel)]/70 px-2.5 py-1.5 text-[11px] sm:px-3">
             <div className="flex min-w-0 items-center gap-2">
               <span className="shrink-0 font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                Latest
+                Log
               </span>
               <span className="truncate font-mono text-[var(--text)]">
-                {latestLogLine ?? "Deal a hand to see live action updates."}
+                {latestLogLine ?? "Deal a hand to begin."}
               </span>
             </div>
             <button
@@ -772,66 +977,22 @@ export function PlayWorkspace() {
               }}
               className="shrink-0 text-[11px] font-medium text-[var(--accent)] hover:underline"
             >
-              Full log ({logLines.length})
+              View ({logLines.length})
             </button>
           </div>
 
-          {/* Action Controls */}
-          <div className="card-surface space-y-3 rounded-xl p-3.5">
-            <div className="flex flex-wrap items-center justify-center gap-2.5">
-              <button
-                type="button"
-                disabled={!legal || legal.canCheck}
-                onClick={() => heroAct("FOLD", 0)}
-                className="inline-flex min-h-[44px] min-w-[106px] flex-1 items-center justify-center gap-2 rounded-xl border border-red-400/30 bg-[var(--red)] px-4 py-2.5 text-sm font-bold text-white shadow-md transition-all hover:bg-[#e55d5d] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-35 sm:min-w-[128px] sm:flex-none sm:px-5"
-              >
-                <span>Fold</span>
-                <kbd className="kbd-chip hidden sm:inline-flex">F</kbd>
-              </button>
-
-              <button
-                type="button"
-                disabled={!legal}
-                onClick={() =>
-                  legal && heroAct(legal.canCheck ? "CHECK" : "CALL", 0)
-                }
-                className="inline-flex min-h-[44px] min-w-[120px] flex-1 items-center justify-center gap-2 rounded-xl border border-sky-300/30 bg-[var(--accent)] px-4 py-2.5 text-sm font-bold text-white shadow-md transition-all hover:bg-[#49a4f0] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-35 sm:min-w-[158px] sm:flex-none sm:px-5"
-              >
-                <span>
-                  {legal && !legal.canCheck
-                    ? `Call ${Table.formatBb(legal.callAmount)}`
-                    : "Check"}
-                </span>
-                <kbd className="kbd-chip hidden sm:inline-flex">C</kbd>
-              </button>
-
-              <button
-                type="button"
-                disabled={!legal || !legal.canRaise}
-                onClick={() =>
-                  legal &&
-                  legal.canRaise &&
-                  heroAct(legal.isBet ? "BET" : "RAISE", raiseTo)
-                }
-                className="inline-flex min-h-[44px] min-w-[132px] flex-1 items-center justify-center gap-2 rounded-xl border border-amber-200/40 bg-[var(--gold)] px-4 py-2.5 text-sm font-bold text-[#14181e] shadow-md transition-all hover:bg-[#f2c657] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-35 sm:min-w-[172px] sm:flex-none sm:px-5"
-              >
-                <span>{raiseLabel}</span>
-                <kbd className="hidden h-[1.15rem] min-w-[1.25rem] items-center justify-center rounded border border-black/25 bg-black/15 px-1 font-mono text-[10px] font-bold sm:inline-flex">
-                  R
-                </kbd>
-              </button>
-            </div>
-
-            {/* Sizing Presets + Slider + Direct BB Input */}
-            <div className="flex flex-wrap items-center justify-center gap-2.5">
-              <div className="flex flex-wrap justify-center gap-1">
+          {/* One-Thumb Action Controls */}
+          <div className="card-surface space-y-2.5 rounded-xl p-2.5 sm:space-y-3 sm:p-3.5">
+            {/* Bet sizing tray: 6-col preset row + slider + BB stepper */}
+            <div className="space-y-2 sm:flex sm:flex-wrap sm:items-center sm:justify-center sm:gap-2.5 sm:space-y-0">
+              <div className="grid grid-cols-6 gap-1 sm:flex sm:flex-wrap sm:justify-center">
                 {PRESET_NAMES.map((name, idx) => (
                   <button
                     key={name}
                     type="button"
                     disabled={!legal || !legal.canRaise}
                     onClick={() => applyPreset(idx)}
-                    className="rounded-md border border-[var(--border)] bg-[var(--panel-alt)] px-2.5 py-1 text-[11px] font-medium text-[var(--text)] transition-colors hover:border-[var(--gold)]/70 hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+                    className="min-h-[32px] rounded-md border border-[var(--border)] bg-[var(--panel-alt)] px-1 py-1 text-[11px] font-semibold text-[var(--text)] transition-colors hover:border-[var(--gold)]/70 hover:text-white disabled:cursor-not-allowed disabled:opacity-35 sm:px-2.5"
                   >
                     {name}
                   </button>
@@ -847,155 +1008,141 @@ export function PlayWorkspace() {
                   step={50}
                   value={legal?.canRaise ? raiseTo : 0}
                   onChange={(e) => setRaiseTo(Number(e.target.value))}
-                  className="w-32 sm:w-44 disabled:opacity-35"
+                  className="min-w-0 flex-1 sm:w-40 sm:flex-none disabled:opacity-35"
                 />
-                <div className="flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5">
-                  <input
-                    type="number"
-                    step="0.5"
+                <div className="flex shrink-0 items-center overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--bg)]">
+                  <button
+                    type="button"
                     disabled={!legal || !legal.canRaise}
-                    value={raiseBbDraft}
-                    onChange={(e) => {
-                      setRaiseBbDraft(e.target.value);
-                      const v = Number.parseFloat(e.target.value);
-                      if (legal?.canRaise && !Number.isNaN(v)) {
-                        const bb = tableRef.current?.bigBlind() ?? 100;
-                        setRaiseTo(clamp(Math.round(v * bb), legal.minRaiseTo, legal.maxRaiseTo));
-                      }
-                    }}
-                    onBlur={commitRaiseBbDraft}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        commitRaiseBbDraft();
-                        (e.target as HTMLInputElement).blur();
-                      }
-                    }}
-                    placeholder="—"
-                    aria-label="Raise size in big blinds"
-                    className="w-14 bg-transparent text-right font-mono text-xs font-bold text-[var(--gold)] tabular-nums focus:outline-none disabled:opacity-40"
-                  />
-                  <span className="font-mono text-[10px] font-semibold text-[var(--text-muted)]">
-                    BB
-                  </span>
+                    onClick={() => stepRaiseByBb(-0.5)}
+                    className="flex h-8 w-8 items-center justify-center border-r border-[var(--border)] text-sm font-bold text-[var(--text)] active:bg-[var(--panel-alt)] disabled:opacity-35"
+                    aria-label="Decrease raise by 0.5 BB"
+                  >
+                    −
+                  </button>
+                  <div className="flex items-center gap-0.5 px-1.5">
+                    <input
+                      type="number"
+                      step="0.5"
+                      disabled={!legal || !legal.canRaise}
+                      value={raiseBbDraft}
+                      onChange={(e) => {
+                        setRaiseBbDraft(e.target.value);
+                        const v = Number.parseFloat(e.target.value);
+                        if (legal?.canRaise && !Number.isNaN(v)) {
+                          const bb = tableRef.current?.bigBlind() ?? 100;
+                          setRaiseTo(
+                            clamp(
+                              Math.round(v * bb),
+                              legal.minRaiseTo,
+                              legal.maxRaiseTo
+                            )
+                          );
+                        }
+                      }}
+                      onBlur={commitRaiseBbDraft}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          commitRaiseBbDraft();
+                          (e.target as HTMLInputElement).blur();
+                        }
+                      }}
+                      placeholder="—"
+                      aria-label="Raise size in big blinds"
+                      className="w-11 bg-transparent text-right font-mono text-sm font-bold text-[var(--gold)] tabular-nums focus:outline-none disabled:opacity-40 sm:w-12 sm:text-xs"
+                    />
+                    <span className="font-mono text-[10px] font-semibold text-[var(--text-muted)]">
+                      BB
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!legal || !legal.canRaise}
+                    onClick={() => stepRaiseByBb(0.5)}
+                    className="flex h-8 w-8 items-center justify-center border-l border-[var(--border)] text-sm font-bold text-[var(--text)] active:bg-[var(--panel-alt)] disabled:opacity-35"
+                    aria-label="Increase raise by 0.5 BB"
+                  >
+                    +
+                  </button>
                 </div>
               </div>
+            </div>
+
+            {/* Single-row 3-column primary action buttons */}
+            <div className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap sm:items-center sm:justify-center sm:gap-2.5">
+              <button
+                type="button"
+                disabled={!legal || legal.canCheck}
+                onClick={() => heroAct("FOLD", 0)}
+                className="inline-flex min-h-[46px] min-w-0 items-center justify-center gap-1.5 rounded-xl border border-red-400/30 bg-[var(--red)] px-2 py-2.5 text-[13px] font-bold text-white shadow-md transition-all hover:bg-[#e55d5d] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-35 sm:min-w-[128px] sm:px-5 sm:text-sm"
+              >
+                <span className="truncate">Fold</span>
+                <kbd className="kbd-chip hidden sm:inline-flex">F</kbd>
+              </button>
+
+              <button
+                type="button"
+                disabled={!legal}
+                onClick={() =>
+                  legal && heroAct(legal.canCheck ? "CHECK" : "CALL", 0)
+                }
+                className="inline-flex min-h-[46px] min-w-0 items-center justify-center gap-1.5 rounded-xl border border-sky-300/30 bg-[var(--accent)] px-2 py-2.5 text-[13px] font-bold text-white shadow-md transition-all hover:bg-[#49a4f0] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-35 sm:min-w-[158px] sm:px-5 sm:text-sm"
+              >
+                <span className="truncate">
+                  {legal && !legal.canCheck
+                    ? `Call ${Table.formatBb(legal.callAmount)}`
+                    : "Check"}
+                </span>
+                <kbd className="kbd-chip hidden sm:inline-flex">C</kbd>
+              </button>
+
+              <button
+                type="button"
+                disabled={!legal || !legal.canRaise}
+                onClick={() =>
+                  legal &&
+                  legal.canRaise &&
+                  heroAct(legal.isBet ? "BET" : "RAISE", raiseTo)
+                }
+                className="inline-flex min-h-[46px] min-w-0 items-center justify-center gap-1.5 rounded-xl border border-amber-200/40 bg-[var(--gold)] px-2 py-2.5 text-[13px] font-bold text-[#14181e] shadow-md transition-all hover:bg-[#f2c657] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-35 sm:min-w-[172px] sm:px-5 sm:text-sm"
+              >
+                <span className="truncate">{raiseLabel}</span>
+                <kbd className="hidden h-[1.15rem] min-w-[1.25rem] items-center justify-center rounded border border-black/25 bg-black/15 px-1 font-mono text-[10px] font-bold sm:inline-flex">
+                  R
+                </kbd>
+              </button>
             </div>
           </div>
         </div>
 
-        {/* Right Column: Fixed-Height Tabbed Sidebar (Advisor | Hand Log) */}
-        <div className="xl:col-span-4">
-          <button
-            type="button"
-            onClick={() => setMobilePanelOpen((o) => !o)}
-            className="card-surface mb-2 flex w-full items-center justify-between rounded-xl px-4 py-2.5 text-xs font-semibold text-white xl:hidden"
-          >
-            <span className="inline-flex items-center gap-2">
-              <span>EV &amp; GTO Advisor / Hand Log</span>
-              {(advGraded || advAdvice) && (
-                <span className="rounded-full bg-[var(--gold)]/20 px-2 py-0.5 text-[10px] font-bold text-[var(--gold)]">
-                  {advGraded ? advGraded.grade : "Ready"}
-                </span>
-              )}
-            </span>
-            <span className="text-[var(--accent)]">
-              {mobilePanelOpen ? "Hide ▲" : "Show ▼"}
-            </span>
-          </button>
-
-          <div
-            className={`card-surface h-[540px] flex-col overflow-hidden rounded-xl xl:flex xl:h-[630px] ${
-              mobilePanelOpen ? "flex" : "hidden"
-            }`}
-          >
-            {/* Segmented Tab Header */}
-            <div className="shrink-0 border-b border-[var(--border)] bg-[var(--panel-alt)]/50 p-2">
-              <div
-                className="grid grid-cols-2 gap-1 rounded-lg bg-[var(--bg)]/70 p-0.5"
-                role="tablist"
-                aria-label="Side panel"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={sidebarTab === "advisor"}
-                  onClick={() => setSidebarTab("advisor")}
-                  className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-all ${
-                    sidebarTab === "advisor"
-                      ? "bg-[var(--panel-alt)] text-white shadow-sm ring-1 ring-white/10"
-                      : "text-[var(--text-muted)] hover:text-white"
-                  }`}
-                >
-                  EV &amp; GTO Advisor
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={sidebarTab === "log"}
-                  onClick={() => setSidebarTab("log")}
-                  className={`inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-all ${
-                    sidebarTab === "log"
-                      ? "bg-[var(--panel-alt)] text-white shadow-sm ring-1 ring-white/10"
-                      : "text-[var(--text-muted)] hover:text-white"
-                  }`}
-                >
-                  <span>Hand Log</span>
-                  {logLines.length > 0 && (
-                    <span className="rounded-full bg-[var(--accent)]/20 px-1.5 py-px font-mono text-[10px] text-[var(--accent)] tabular-nums">
-                      {logLines.length}
-                    </span>
-                  )}
-                </button>
-              </div>
-            </div>
-
-            {/* Tab Content */}
-            <div className="min-h-0 flex-1 overflow-hidden">
-              {sidebarTab === "advisor" ? (
-                <AdvisorPanel
-                  spotText={advSpot}
-                  loading={advLoading}
-                  advice={advAdvice}
-                  gradedRecord={advGraded}
-                  snapshotForAnalysis={snapshotForAnalysis}
-                  canPeek={canPeek}
-                  onPeek={handlePeek}
-                />
-              ) : (
-                <div className="flex h-full min-h-0 flex-col p-3">
-                  <div
-                    ref={logScrollRef}
-                    className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--bg)] p-3 font-mono text-[11px] leading-relaxed text-[var(--text)]"
-                  >
-                    {logLines.length === 0 ? (
-                      <div className="text-[var(--text-muted)]">
-                        Action history will appear here once you deal a hand.
-                      </div>
-                    ) : (
-                      logLines.map((line, i) => (
-                        <div
-                          key={i}
-                          className={
-                            line.startsWith("---")
-                              ? "mt-1 font-bold text-[var(--accent)] first:mt-0"
-                              : line.startsWith("==")
-                                ? "mt-1 font-bold text-[var(--gold)]"
-                                : line.startsWith("  *")
-                                  ? "font-semibold text-[var(--green)]"
-                                  : ""
-                          }
-                        >
-                          {line}
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
+        {/* Desktop Fixed-Height Tabbed Sidebar */}
+        <div className="hidden min-w-0 xl:col-span-4 xl:block">
+          <div className="card-surface flex h-[630px] flex-col overflow-hidden rounded-xl">
+            {sidebarContent}
           </div>
         </div>
       </div>
+
+      {/* Mobile Slide-Up Bottom Sheet for Advisor / Hand Log */}
+      {mobilePanelOpen && (
+        <div
+          className="fixed inset-0 z-50 flex flex-col justify-end bg-black/65 backdrop-blur-xs xl:hidden"
+          onClick={() => setMobilePanelOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="EV & GTO Advisor and Hand Log"
+        >
+          <div
+            className="animate-sheet-up flex h-[82dvh] w-full flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border)] bg-[var(--panel)] pb-[env(safe-area-inset-bottom)] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex shrink-0 justify-center py-2">
+              <span className="h-1 w-10 rounded-full bg-white/25" />
+            </div>
+            {sidebarContent}
+          </div>
+        </div>
+      )}
 
       <SettingsModal
         open={settingsOpen}

@@ -15,6 +15,7 @@ import { CardPickerModal } from "../poker/CardPickerModal";
 import { CategoryBars } from "../poker/CategoryBars";
 import { CardStrip } from "../poker/PlayingCard";
 import { RangeGrid } from "../poker/RangeGrid";
+import { ToolsSubnav } from "./ToolsSubnav";
 import { runEquityWorker } from "@/lib/pokerWorkerClient";
 import {
   loadSavedRanges,
@@ -116,6 +117,7 @@ export function EquityWorkbench() {
   const [saveOpen, setSaveOpen] = useState(false);
   const [saveName, setSaveName] = useState("");
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [mobileTab, setMobileTab] = useState<"matchup" | "grid" | "results">("matchup");
 
   const cancelRef = useRef<(() => void) | null>(null);
   const hydratedRef = useRef(false);
@@ -183,6 +185,9 @@ export function EquityWorkbench() {
       setRunning(true);
       setProgress(null);
       setStatus("Calculating...");
+      if (!overridePlayers) {
+        setMobileTab("results");
+      }
 
       const { promise, cancel } = runEquityWorker(
         {
@@ -350,29 +355,65 @@ export function EquityWorkbench() {
   }, [computed, distPlayer]);
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
+    <div className="min-w-0 space-y-4 sm:space-y-6">
+      <ToolsSubnav />
+
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
+          <h1 className="text-xl font-bold tracking-tight text-white sm:text-3xl">
             Equity &amp; Range Calculator
           </h1>
-          <p className="mt-1 text-sm text-[var(--text-muted)]">
+          <p className="mt-1 text-xs text-[var(--text-muted)] sm:text-sm">
             2–9 players with exact enumeration or Web Worker Monte Carlo sampling and full blocker removal.
           </p>
         </div>
         <button
           type="button"
           onClick={handleCopyShareLink}
-          className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--panel)] px-3.5 py-2 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--panel-alt)]"
+          className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--panel)] px-3 py-1.5 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--panel-alt)] sm:px-3.5 sm:py-2"
         >
-          <span>{copied ? "✓ Copied Share Link" : "Copy Share Link"}</span>
+          <span>{copied ? "✓ Copied Link" : "Copy Share Link"}</span>
         </button>
       </div>
 
+      {/* Mobile 3-tab switcher */}
+      <div
+        className="grid grid-cols-3 gap-1 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-1 lg:hidden"
+        role="tablist"
+        aria-label="Equity sections"
+      >
+        {(
+          [
+            { id: "matchup", label: "Matchup" },
+            { id: "grid", label: "13×13 Grid" },
+            { id: "results", label: "Results" },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={mobileTab === tab.id}
+            onClick={() => setMobileTab(tab.id)}
+            className={`rounded-lg py-2 text-xs font-semibold transition-all ${
+              mobileTab === tab.id
+                ? "bg-[var(--panel-alt)] text-white shadow-sm ring-1 ring-white/10"
+                : "text-[var(--text-muted)]"
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
       {/* Top Split: Controls + Interactive 13x13 Grid */}
-      <div className="grid gap-5 lg:grid-cols-12">
+      <div className="grid min-w-0 gap-4 sm:gap-5 lg:grid-cols-12">
         {/* Left column */}
-        <div className="space-y-5 lg:col-span-6">
+        <div
+          className={`min-w-0 space-y-4 sm:space-y-5 lg:col-span-6 lg:block ${
+            mobileTab === "matchup" ? "block" : "hidden"
+          }`}
+        >
           {/* Players Card */}
           <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-4">
             <div className="mb-3 flex items-center justify-between gap-2">
@@ -504,7 +545,7 @@ export function EquityWorkbench() {
                 slots={5}
                 size="sm"
                 onSlotClick={() => setPicker({ kind: "board" })}
-                className="pl-15"
+                className="sm:pl-15"
               />
 
               <div className="flex flex-wrap items-center gap-3">
@@ -666,7 +707,11 @@ export function EquityWorkbench() {
         </div>
 
         {/* Right column: Interactive 13x13 Range Grid */}
-        <section className="card-surface rounded-xl p-4 lg:col-span-6">
+        <section
+          className={`card-surface min-w-0 rounded-xl p-2.5 sm:p-4 lg:col-span-6 lg:block ${
+            mobileTab === "grid" ? "block" : "hidden"
+          }`}
+        >
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
               <span>Range Grid</span>
@@ -832,12 +877,88 @@ export function EquityWorkbench() {
       </div>
 
       {/* Bottom Split: Equity Results + Category Distribution */}
-      <div className="grid gap-5 lg:grid-cols-12">
-        <section className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--panel)] p-4 lg:col-span-7">
+      <div
+        className={`grid min-w-0 gap-4 sm:gap-5 lg:grid-cols-12 lg:grid ${
+          mobileTab === "results" ? "grid" : "hidden"
+        }`}
+      >
+        <section className="min-w-0 overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--panel)] p-3.5 sm:p-4 lg:col-span-7">
           <h2 className="mb-3 text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
             Equity Results
           </h2>
-          <div className="overflow-x-auto">
+
+          {/* Mobile stacked equity cards */}
+          <div className="space-y-2 md:hidden">
+            {computed ? (
+              (() => {
+                const maxEq = Math.max(...computed.result.equity);
+                return computed.result.equity.map((eq, i) => {
+                  const pct = eq * 100;
+                  const isLeader = eq >= maxEq - 1e-6;
+                  const ci = computed.result.exact
+                    ? "Exact"
+                    : `±${(1.96 * computed.result.stdError[i] * 100).toFixed(2)}%`;
+                  return (
+                    <button
+                      key={i}
+                      type="button"
+                      onClick={() => setDistPlayer(i)}
+                      className={`w-full rounded-xl border p-3 text-left transition-colors ${
+                        isLeader
+                          ? "border-[var(--green)]/50 bg-[var(--green)]/[0.06]"
+                          : distPlayer === i
+                            ? "border-[var(--accent)]/60 bg-[var(--panel-alt)]"
+                            : "border-[var(--border)] bg-[var(--bg)]/60"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 text-xs font-bold text-white">
+                            {isLeader && <span className="text-[var(--gold)]">★</span>}
+                            <span>{computed.names[i]}</span>
+                          </div>
+                          <div className="truncate font-mono text-[11px] text-[var(--text-muted)]">
+                            {computed.labels[i]}
+                          </div>
+                        </div>
+                        <div
+                          className={`font-mono text-lg font-extrabold tabular-nums ${
+                            isLeader ? "text-[#86efac]" : "text-white"
+                          }`}
+                        >
+                          {pct.toFixed(2)}%
+                        </div>
+                      </div>
+                      <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[#28303e]">
+                        <div
+                          className="h-full transition-[width] duration-150"
+                          style={{
+                            width: `${pct}%`,
+                            backgroundColor: isLeader
+                              ? "var(--green)"
+                              : i === 0
+                                ? "var(--accent)"
+                                : "#64748b",
+                          }}
+                        />
+                      </div>
+                      <div className="mt-2 flex flex-wrap gap-3 font-mono text-[10px] text-[var(--text-muted)] tabular-nums">
+                        <span>Win {(computed.result.win[i] * 100).toFixed(1)}%</span>
+                        <span>Tie {(computed.result.tie[i] * 100).toFixed(1)}%</span>
+                        <span>{ci}</span>
+                      </div>
+                    </button>
+                  );
+                });
+              })()
+            ) : (
+              <div className="py-6 text-center text-xs text-[var(--text-muted)]">
+                Run a calculation from Matchup to see equity results.
+              </div>
+            )}
+          </div>
+
+          <div className="hidden overflow-x-auto md:block">
             <table className="w-full min-w-[520px] text-left text-xs">
               <thead>
                 <tr className="border-b border-[var(--border)] text-[var(--text-muted)]">
@@ -944,7 +1065,7 @@ export function EquityWorkbench() {
           </div>
         </section>
 
-        <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-4 lg:col-span-5">
+        <section className="min-w-0 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-3.5 sm:p-4 lg:col-span-5">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
               Showdown Made-Hand Distribution

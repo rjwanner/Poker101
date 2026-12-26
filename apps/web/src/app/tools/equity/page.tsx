@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 
 export default function EquityPage() {
   return (
-    <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
+    <main className="mx-auto max-w-7xl px-3 py-4 sm:px-6 sm:py-8">
       <Suspense
         fallback={
           <div className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-8 text-sm text-[var(--text-muted)]">

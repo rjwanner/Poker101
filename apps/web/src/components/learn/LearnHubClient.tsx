@@ -21,7 +21,7 @@ export function LearnHubClient() {
           </p>
         </div>
 
-        <div className="min-w-[220px] rounded-xl border border-[var(--border)] bg-[var(--panel)] px-4 py-3">
+        <div className="w-full rounded-xl border border-[var(--border)] bg-[var(--panel)] px-4 py-3 sm:w-auto sm:min-w-[220px]">
           <div className="flex items-center justify-between text-xs">
             <span className="font-medium text-[var(--text-muted)]">
               Course Progress

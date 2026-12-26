@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 
 export default function PlayPage() {
   return (
-    <main className="mx-auto max-w-[1400px] px-4 py-4 sm:px-6">
+    <main className="mx-auto max-w-[1400px] px-2 py-2 sm:px-6 sm:py-4">
       <Suspense
         fallback={
           <div className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-8 text-sm text-[var(--text-muted)]">

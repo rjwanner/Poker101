@@ -395,9 +395,9 @@ export function AccountHub() {
         </div>
       </section>
 
-      <div className="grid gap-5 lg:grid-cols-12">
+      <div className="grid min-w-0 gap-5 lg:grid-cols-12">
         {/* Saved Custom Ranges */}
-        <section className="space-y-4 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5 lg:col-span-6">
+        <section className="min-w-0 space-y-4 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-4 sm:p-5 lg:col-span-6">
           <div className="flex items-center justify-between">
             <h2 className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
               Saved Custom Ranges
@@ -478,7 +478,7 @@ export function AccountHub() {
         </section>
 
         {/* Optional Supabase Cloud Sync */}
-        <section className="space-y-4 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5 lg:col-span-6">
+        <section className="min-w-0 space-y-4 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-4 sm:p-5 lg:col-span-6">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
               Optional Cloud Sync (Supabase)
@@ -660,6 +660,17 @@ export function AccountHub() {
             </div>
           )}
         </section>
+      </div>
+
+      {/* Legal links for mobile users (since web footer is hidden on mobile) */}
+      <div className="flex items-center justify-center gap-5 pt-2 text-xs text-[var(--text-muted)] md:hidden">
+        <Link href="/privacy" className="hover:text-white hover:underline">
+          Privacy Policy
+        </Link>
+        <span aria-hidden="true">·</span>
+        <Link href="/terms" className="hover:text-white hover:underline">
+          Terms of Use
+        </Link>
       </div>
     </div>
   );

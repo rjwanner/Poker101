@@ -9,6 +9,8 @@ import "./globals.css";
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
+  maximumScale: 1,
+  userScalable: false,
   viewportFit: "cover",
   themeColor: "#0e1217",
 };
@@ -81,7 +83,7 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" className="dark">
-      <body className="flex min-h-screen flex-col antialiased">
+      <body className="flex min-h-dvh w-full max-w-full flex-col overflow-x-clip antialiased">
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(appJsonLd) }}
@@ -89,7 +91,9 @@ export default function RootLayout({
         <PreferencesProvider>
           <IosShellInit />
           <Navbar />
-          <div className="flex-1">{children}</div>
+          <div className="min-w-0 flex-1 pb-[calc(3.75rem+env(safe-area-inset-bottom))] md:pb-0">
+            {children}
+          </div>
           <Footer />
           <MobileTabBar />
         </PreferencesProvider>

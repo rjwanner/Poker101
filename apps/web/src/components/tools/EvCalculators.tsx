@@ -2,6 +2,7 @@
 
 import { EvMath } from "@holdem/poker-engine";
 import { useState } from "react";
+import { ToolsSubnav } from "./ToolsSubnav";
 
 interface SliderRowProps {
   label: string;
@@ -68,6 +69,7 @@ const OUTS_PRESETS = [
 ] as const;
 
 export function EvCalculators() {
+  const [mobileCalc, setMobileCalc] = useState<"odds" | "bluff" | "geo" | "outs">("odds");
   // Card 1: Pot Odds & Call EV
   const [callPot, setCallPot] = useState(15);
   const [callAmt, setCallAmt] = useState(5);
@@ -129,19 +131,56 @@ export function EvCalculators() {
   const nextCardHit = EvMath.hitProbability(outs, unseen, 1);
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-4 sm:space-y-6">
+      <ToolsSubnav />
+
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
+        <h1 className="text-xl font-bold tracking-tight text-white sm:text-3xl">
           EV &amp; GTO Math Calculators
         </h1>
-        <p className="mt-1 text-sm text-[var(--text-muted)]">
+        <p className="mt-1 text-xs text-[var(--text-muted)] sm:text-sm">
           Interactive formulas directly powered by <code className="rounded bg-[var(--panel-alt)] px-1.5 py-0.5 text-xs text-[var(--text)]">EvMath</code> from the simulation engine.
         </p>
       </div>
 
-      <div className="grid gap-5 lg:grid-cols-2">
+      {/* Mobile 4-pill switcher */}
+      <div
+        className="grid grid-cols-4 gap-1 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-1 lg:hidden"
+        role="tablist"
+        aria-label="Calculator switcher"
+      >
+        {(
+          [
+            { id: "odds", label: "Pot Odds" },
+            { id: "bluff", label: "Bluff EV" },
+            { id: "geo", label: "Geo / SPR" },
+            { id: "outs", label: "Outs" },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={mobileCalc === tab.id}
+            onClick={() => setMobileCalc(tab.id)}
+            className={`rounded-lg py-2 text-[11px] font-semibold transition-all ${
+              mobileCalc === tab.id
+                ? "bg-[var(--panel-alt)] text-white shadow-sm ring-1 ring-white/10"
+                : "text-[var(--text-muted)]"
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="grid min-w-0 gap-4 sm:gap-5 lg:grid-cols-2">
         {/* Card 1: Pot Odds & Call EV */}
-        <section className="card-surface flex flex-col gap-4 rounded-xl border-t-2 border-t-[var(--accent)] p-5">
+        <section
+          className={`card-surface min-w-0 flex-col gap-4 rounded-xl border-t-2 border-t-[var(--accent)] p-4 sm:p-5 lg:flex ${
+            mobileCalc === "odds" ? "flex" : "hidden"
+          }`}
+        >
           <div className="flex items-start justify-between gap-2">
             <div>
               <h2 className="text-base font-bold text-white">
@@ -248,7 +287,11 @@ export function EvCalculators() {
         </section>
 
         {/* Card 2: Semi-Bluff EV, Alpha & Polarized Bluff Ratio */}
-        <section className="card-surface flex flex-col gap-4 rounded-xl border-t-2 border-t-[var(--red)] p-5">
+        <section
+          className={`card-surface min-w-0 flex-col gap-4 rounded-xl border-t-2 border-t-[var(--red)] p-4 sm:p-5 lg:flex ${
+            mobileCalc === "bluff" ? "flex" : "hidden"
+          }`}
+        >
           <div className="flex items-start justify-between gap-2">
             <div>
               <h2 className="text-base font-bold text-white">
@@ -352,7 +395,11 @@ export function EvCalculators() {
         </section>
 
         {/* Card 3: Geometric Bet Sizing & SPR */}
-        <section className="card-surface flex flex-col gap-4 rounded-xl border-t-2 border-t-[var(--gold)] p-5">
+        <section
+          className={`card-surface min-w-0 flex-col gap-4 rounded-xl border-t-2 border-t-[var(--gold)] p-4 sm:p-5 lg:flex ${
+            mobileCalc === "geo" ? "flex" : "hidden"
+          }`}
+        >
           <div>
             <h2 className="text-base font-bold text-white">
               Geometric Bet Sizing &amp; SPR
@@ -441,7 +488,11 @@ export function EvCalculators() {
         </section>
 
         {/* Card 4: Outs & Rule of 2 and 4 */}
-        <section className="card-surface flex flex-col gap-4 rounded-xl border-t-2 border-t-[var(--green)] p-5">
+        <section
+          className={`card-surface min-w-0 flex-col gap-4 rounded-xl border-t-2 border-t-[var(--green)] p-4 sm:p-5 lg:flex ${
+            mobileCalc === "outs" ? "flex" : "hidden"
+          }`}
+        >
           <div>
             <h2 className="text-base font-bold text-white">
               Outs &amp; Draw Probability
