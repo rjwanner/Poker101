@@ -48,6 +48,12 @@ export interface DecisionSnapshot {
   readonly boardLo: number;
   readonly boardHi: number;
   readonly potChips: number;
+  /** Contestable pot capped to Hero's max hand commitment (excludes uncalled opponent excess). */
+  readonly effectivePotChips?: number;
+  /** Effective bet size risked by the current street aggressor (for MDF / Alpha). */
+  readonly facedBetChips?: number;
+  /** Max street commitment any active opponent can match (caps Hero raise/shove risk). */
+  readonly maxOppStreetCapChips?: number;
   readonly legal: LegalActions;
   readonly effectiveRemainingStack: number;
   readonly bigBlind: number;

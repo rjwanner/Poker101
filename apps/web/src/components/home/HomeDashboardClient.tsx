@@ -2,10 +2,13 @@
 
 import { SessionTracker } from "@holdem/poker-engine";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { LESSONS } from "@/content/lessons";
 import { useLessonProgress } from "@/lib/lessonProgress";
 import { loadAllDecisions, loadAllHands } from "@/lib/sessionDb";
+import { buildDailyPlan, useTrainingProfile } from "@/lib/trainingPlan";
+import { DailyPlanCard } from "./DailyPlanCard";
+import { OnboardingModal } from "./OnboardingModal";
 
 interface HomeDashboardClientProps {
   mdfHalfPot: string;
@@ -19,6 +22,10 @@ interface QuickStats {
   netBb: number;
   accuracyPct: number;
   decisions: number;
+  todayHands: number;
+  todayDecisions: number;
+  todayAccuracyPct: number;
+  todayAvgEvLossBb: number;
 }
 
 export function HomeDashboardClient({
@@ -26,13 +33,20 @@ export function HomeDashboardClient({
   btnRfi,
   profileCount,
 }: HomeDashboardClientProps) {
-  const { completedCount } = useLessonProgress();
+  const { completed, completedCount } = useLessonProgress();
+  const training = useTrainingProfile();
+  const [editPlanOpen, setEditPlanOpen] = useState(false);
+
   const [stats, setStats] = useState<QuickStats>({
     loaded: false,
     hands: 0,
     netBb: 0,
     accuracyPct: 0,
     decisions: 0,
+    todayHands: 0,
+    todayDecisions: 0,
+    todayAccuracyPct: 0,
+    todayAvgEvLossBb: 0,
   });
 
   useEffect(() => {
@@ -40,14 +54,38 @@ export function HomeDashboardClient({
     void Promise.all([loadAllHands(), loadAllDecisions()]).then(([hands, decs]) => {
       if (!active) return;
       const tr = new SessionTracker();
-      for (const h of hands) tr.recordHand(h.netBb, h.evNetBb);
-      for (const d of decs) tr.recordDecision(d);
+      const todayTr = new SessionTracker();
+      const now = new Date();
+      const startOfToday = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate()
+      ).getTime();
+
+      for (const h of hands) {
+        tr.recordHand(h.netBb, h.evNetBb);
+        if (h.timestamp >= startOfToday) {
+          todayTr.recordHand(h.netBb, h.evNetBb);
+        }
+      }
+      for (const d of decs) {
+        tr.recordDecision(d);
+        if (d.timestamp >= startOfToday) {
+          todayTr.recordDecision(d);
+        }
+      }
+      const todayDecCount = todayTr.decisions().length;
       setStats({
         loaded: true,
         hands: tr.hands(),
         netBb: tr.totalNetBb(),
         accuracyPct: tr.accuracyPct(),
         decisions: decs.length,
+        todayHands: todayTr.hands(),
+        todayDecisions: todayDecCount,
+        todayAccuracyPct: todayTr.accuracyPct(),
+        todayAvgEvLossBb:
+          todayDecCount > 0 ? todayTr.totalEvLostBb() / todayDecCount : 0,
       });
     });
     return () => {
@@ -55,10 +93,39 @@ export function HomeDashboardClient({
     };
   }, []);
 
+  const completedSlugs = useMemo(
+    () => new Set(Object.keys(completed)),
+    [completed]
+  );
+
+  const dailyTasks = useMemo(
+    () =>
+      buildDailyPlan(training.profile, {
+        todayHands: stats.todayHands,
+        todayDecisions: stats.todayDecisions,
+        todayAccuracyPct: stats.todayAccuracyPct,
+        todayAvgEvLossBb: stats.todayAvgEvLossBb,
+        completedLessonSlugs: completedSlugs,
+      }),
+    [training.profile, stats, completedSlugs]
+  );
+
+  const allDailyDone =
+    dailyTasks.length > 0 && dailyTasks.every((t) => t.completed);
+
+  const { loaded: trainingLoaded, recordFullDayComplete } = training;
+  useEffect(() => {
+    if (trainingLoaded && stats.loaded && allDailyDone) {
+      recordFullDayComplete();
+    }
+  }, [allDailyDone, stats.loaded, trainingLoaded, recordFullDayComplete]);
+
   const hasSession = stats.loaded && stats.hands > 0;
+  const showOnboarding =
+    training.loaded && (!training.profile.completedOnboarding || editPlanOpen);
 
   return (
-    <div className="space-y-5 sm:space-y-10">
+    <div className="space-y-5 sm:space-y-8">
       {/* Focused Quick-Resume Hero Card */}
       <section className="relative overflow-hidden rounded-2xl border border-[var(--border)] bg-gradient-to-br from-[#17563c]/60 via-[var(--panel)] to-[var(--panel)] p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_20px_50px_rgba(0,0,0,0.35)] sm:p-10">
         <div
@@ -152,6 +219,16 @@ export function HomeDashboardClient({
           </div>
         </div>
       </section>
+
+      {/* Personalized Daily Training Plan */}
+      {training.loaded && (
+        <DailyPlanCard
+          profile={training.profile}
+          tasks={dailyTasks}
+          onToggleTask={training.toggleManualTask}
+          onEditPlan={() => setEditPlanOpen(true)}
+        />
+      )}
 
       {/* Feature Grid (2-col compact on mobile, 3-col on desktop) */}
       <section className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-3">
@@ -303,6 +380,23 @@ export function HomeDashboardClient({
           </div>
         </div>
       </section>
+
+      <OnboardingModal
+        open={showOnboarding}
+        initialSkill={training.profile.skillLevel}
+        initialMinutes={training.profile.dailyMinutes}
+        isEditing={editPlanOpen && training.profile.completedOnboarding}
+        onComplete={(skill, minutes) => {
+          training.saveOnboarding(skill, minutes);
+          setEditPlanOpen(false);
+        }}
+        onSkip={() => {
+          if (!training.profile.completedOnboarding) {
+            training.skipOnboarding();
+          }
+          setEditPlanOpen(false);
+        }}
+      />
     </div>
   );
 }

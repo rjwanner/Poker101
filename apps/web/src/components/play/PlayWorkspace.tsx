@@ -26,6 +26,7 @@ import {
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { HandHistoryExportData } from "@/lib/handHistoryImage";
 import { triggerHaptic } from "@/lib/platformBridge";
 import { evaluateDecisionWorker } from "@/lib/pokerWorkerClient";
 import {
@@ -35,6 +36,7 @@ import {
   saveGameSettings,
 } from "@/lib/sessionDb";
 import { AdvisorPanel } from "./AdvisorPanel";
+import { HandHistoryShareModal } from "./HandHistoryShareModal";
 import {
   extractTableViewState,
   PokerTableView,
@@ -114,6 +116,7 @@ export function PlayWorkspace() {
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cancelWorkerRef = useRef<(() => void) | null>(null);
   const logScrollRef = useRef<HTMLDivElement | null>(null);
+  const handHistoryRef = useRef<HandHistoryExportData | null>(null);
 
   const decisionTokenRef = useRef(0);
   const currentSnapshotRef = useRef<DecisionSnapshot | null>(null);
@@ -142,6 +145,8 @@ export function PlayWorkspace() {
   const [sidebarTab, setSidebarTab] = useState<"advisor" | "log">("advisor");
   const [mobilePanelOpen, setMobilePanelOpen] = useState(false);
   const [gradeToast, setGradeToast] = useState<GradeToastData | null>(null);
+  const [hasHandHistory, setHasHandHistory] = useState(false);
+  const [shareData, setShareData] = useState<HandHistoryExportData | null>(null);
 
   // Advisor UI state
   const [advSpot, setAdvSpot] = useState("Press New Hand to start.");
@@ -362,17 +367,88 @@ export function PlayWorkspace() {
       tbl.addListener({
         onHandStart(t) {
           heroStatsStartRef.current = captureHeroStats(t);
+          const bb = t.bigBlind();
+          const seats = t.seats().map((seat) => ({
+            index: seat.index,
+            name: seat.name,
+            position: t.positionOf(seat.index),
+            profileShort: seat.profile ? seat.profile.shortName : null,
+            isHero: seat.human,
+            isButton: seat.index === t.buttonSeat(),
+            startingStackBb: seat.stack / bb,
+            currentStackBb: seat.stack / bb,
+            hole: [
+              seat.hole[0] ? seat.hole[0].toString() : null,
+              seat.hole[1] ? seat.hole[1].toString() : null,
+            ] as [string | null, string | null],
+            revealed: seat.human || settingsRef.current.showBotCards,
+          }));
+          handHistoryRef.current = {
+            handNumber: t.handNumber(),
+            numPlayers: t.seatCount(),
+            blindsLabel: "0.5 / 1 BB",
+            currentStreetLabel: STREET_INFO.PREFLOP.label,
+            inProgress: true,
+            totalPotBb: 0,
+            board: [],
+            seats,
+            streets: [
+              {
+                street: "PREFLOP",
+                label: STREET_INFO.PREFLOP.label,
+                boardCards: [],
+                potStartBb: 0,
+                actions: [],
+              },
+            ],
+            awards: [],
+          };
+          setHasHandHistory(true);
           setLogLines([
             `--- Hand #${t.handNumber()} (${t.positionOf(0)}) | BTN: ${t.seat(t.buttonSeat()).name} ---`,
           ]);
         },
         onAction(t, a: Action) {
-          const name = t.seat(a.seat).name;
-          appendLog(
-            `  ${name} (${t.positionOf(a.seat)}) ${formatActionDesc(t, a)}`
-          );
+          const bb = t.bigBlind();
+          const seat = t.seat(a.seat);
+          const name = seat.name;
+          const desc = formatActionDesc(t, a);
+          const hh = handHistoryRef.current;
+          if (hh) {
+            const curStreet = hh.streets[hh.streets.length - 1];
+            const potAfterBb = t.totalPot() / bb;
+            hh.totalPotBb = potAfterBb;
+            const seatEntry = hh.seats.find((se) => se.index === a.seat);
+            if (seatEntry) seatEntry.currentStackBb = seat.stack / bb;
+            if (curStreet) {
+              curStreet.actions.push({
+                seatName: name,
+                position: t.positionOf(a.seat),
+                isHero: seat.human,
+                desc,
+                stackAfterBb: seat.stack / bb,
+                potAfterBb,
+              });
+            }
+          }
+          appendLog(`  ${name} (${t.positionOf(a.seat)}) ${desc}`);
         },
         onStreet(t, street: Street) {
+          const bb = t.bigBlind();
+          const boardCodes = t.board().map((c: Card) => c.toString());
+          const hh = handHistoryRef.current;
+          if (hh) {
+            hh.board = boardCodes;
+            hh.currentStreetLabel = STREET_INFO[street].label;
+            hh.totalPotBb = t.totalPot() / bb;
+            hh.streets.push({
+              street,
+              label: STREET_INFO[street].label,
+              boardCards: boardCodes.slice(),
+              potStartBb: t.totalPot() / bb,
+              actions: [],
+            });
+          }
           const boardStr = t
             .board()
             .map((c: Card) => c.pretty())
@@ -385,6 +461,35 @@ export function PlayWorkspace() {
           const heroEvBb = res.evNet[0] / bb;
           const endStats = t.seat(0).stats;
           const startStats = heroStatsStartRef.current;
+
+          const hh = handHistoryRef.current;
+          if (hh) {
+            hh.inProgress = false;
+            hh.currentStreetLabel = res.showdown ? "Showdown" : "Complete";
+            hh.board = t.board().map((c: Card) => c.toString());
+            hh.heroNetBb = heroNetBb;
+            hh.heroEvNetBb = heroEvBb;
+            for (const se of hh.seats) {
+              const liveSeat = t.seat(se.index);
+              se.currentStackBb = liveSeat.stack / bb;
+              se.revealed =
+                liveSeat.human ||
+                liveSeat.showCards ||
+                settingsRef.current.showBotCards;
+              se.hole = [
+                liveSeat.hole[0] ? liveSeat.hole[0].toString() : null,
+                liveSeat.hole[1] ? liveSeat.hole[1].toString() : null,
+              ];
+            }
+            hh.awards = res.awards
+              .filter((aw) => aw.potName !== "Uncalled Bet")
+              .map((aw) => ({
+                winnerName: t.seat(aw.seat).name,
+                amountBb: aw.amount / bb,
+                potName: aw.potName,
+                handDescription: aw.handDescription,
+              }));
+          }
 
           void appendHand({
             handNumber: res.handNumber,
@@ -446,6 +551,9 @@ export function PlayWorkspace() {
       setCanPeek(false);
       setAdvSpot("Press New Hand to start.");
       setLogLines([]);
+      handHistoryRef.current = null;
+      setHasHandHistory(false);
+      setShareData(null);
       setStatus(
         `${s.numPlayers}-max · ${s.startingStackBb} BB stacks · 0.5/1 blinds`
       );
@@ -707,6 +815,31 @@ export function PlayWorkspace() {
     setMobilePanelOpen(true);
   };
 
+  const openShareModal = () => {
+    const hh = handHistoryRef.current;
+    if (!hh) return;
+    const snapshot: HandHistoryExportData = {
+      ...hh,
+      board: hh.board.slice(),
+      seats: hh.seats.map((s) => ({ ...s, hole: [s.hole[0], s.hole[1]] })),
+      streets: hh.streets.map((st) => ({
+        ...st,
+        boardCards: st.boardCards.slice(),
+        actions: st.actions.slice(),
+      })),
+      awards: hh.awards.slice(),
+      latestGrade: advGraded
+        ? {
+            grade: advGraded.grade,
+            chosenLabel: advGraded.chosenLabel,
+            bestLabel: advGraded.bestLabel,
+            evLossBb: advGraded.evLossBb,
+          }
+        : null,
+    };
+    setShareData(snapshot);
+  };
+
   const activeSpeed =
     SPEED_PRESETS.find((p) => p.ms === settings.botDelayMs) ?? SPEED_PRESETS[0];
 
@@ -786,6 +919,19 @@ export function PlayWorkspace() {
           />
         ) : (
           <div className="flex h-full min-h-0 flex-col p-3">
+            <div className="mb-2 flex shrink-0 items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                Action History
+              </span>
+              <button
+                type="button"
+                disabled={!hasHandHistory}
+                onClick={openShareModal}
+                className="rounded-md border border-[var(--border)] bg-[var(--panel-alt)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent)] hover:border-[var(--accent)] disabled:opacity-40"
+              >
+                Export Image
+              </button>
+            </div>
             <div
               ref={logScrollRef}
               className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--bg)] p-3 font-mono text-[11px] leading-relaxed text-[var(--text)]"
@@ -854,14 +1000,27 @@ export function PlayWorkspace() {
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={openAdvisorView}
-          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--accent)]/50 bg-[var(--accent)]/15 px-2.5 text-[11px] font-semibold text-[var(--accent)]"
-        >
-          <span>{advGraded ? advGraded.grade : advAdvice ? "EV" : "Advisor"}</span>
-          <span className="opacity-70">▲</span>
-        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            disabled={!hasHandHistory}
+            onClick={openShareModal}
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--panel-alt)] px-2.5 text-[11px] font-semibold text-[var(--text)] disabled:opacity-40"
+            aria-label="Share hand history screenshot"
+            title="Share hand history screenshot"
+          >
+            <span>↗</span>
+            <span>Share</span>
+          </button>
+          <button
+            type="button"
+            onClick={openAdvisorView}
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--accent)]/50 bg-[var(--accent)]/15 px-2.5 text-[11px] font-semibold text-[var(--accent)]"
+          >
+            <span>{advGraded ? advGraded.grade : advAdvice ? "EV" : "Advisor"}</span>
+            <span className="opacity-70">▲</span>
+          </button>
+        </div>
       </div>
 
       {/* Desktop Toolbar */}
@@ -934,6 +1093,15 @@ export function PlayWorkspace() {
           >
             Stats {sessionHandsCount > 0 ? `(+${sessionHandsCount})` : "→"}
           </Link>
+
+          <button
+            type="button"
+            disabled={!hasHandHistory}
+            onClick={openShareModal}
+            className="rounded-lg border border-[var(--border)] bg-[var(--panel-alt)] px-3 py-1.5 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--green)]/70 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            ↗ Share Hand
+          </button>
         </div>
 
         <div className="text-xs font-medium text-[var(--text-muted)] tabular-nums">
@@ -1149,6 +1317,12 @@ export function PlayWorkspace() {
         current={settings}
         onApply={handleApplySettings}
         onClose={() => setSettingsOpen(false)}
+      />
+
+      <HandHistoryShareModal
+        open={shareData !== null}
+        data={shareData}
+        onClose={() => setShareData(null)}
       />
     </div>
   );

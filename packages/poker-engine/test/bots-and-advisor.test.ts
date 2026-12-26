@@ -5,6 +5,7 @@ import {
   BotProfile,
   createDefaultSettings,
   createRng,
+  EvMath,
   PreflopCharts,
   RangeTracker,
   SessionTracker,
@@ -108,5 +109,90 @@ describe("Bot calibration, preflop chart sanity, Advisor & Session CSV", () => {
     const csvLines = st.exportCsvString().trim().split("\n");
     expect(csvLines.length).toBe(2);
     expect(csvLines[0].startsWith("Hand,Street,Position,Hole,Board")).toBe(true);
+  });
+
+  it("verifies Advisor EV, required equity, MDF, Alpha, and effective stack caps", () => {
+    // 1. hitProbability guard when outs >= unseen cards
+    expect(EvMath.hitProbability(50, 47, 2)).toBe(1);
+    expect(EvMath.hitProbability(9, 0, 1)).toBe(0);
+
+    // 2. Short-stack Hero facing huge overbet shove: uncalled chips excluded from EV/reqEq/MDF
+    const gsHu = createDefaultSettings({ numPlayers: 2, startingStackBb: 100 });
+    const tbl1 = new Table(gsHu, createRng(11));
+    const rt1 = new RangeTracker();
+    tbl1.addListener(rt1);
+    tbl1.seat(0).stack = 1000; // 10 BB total stack
+    tbl1.seat(1).stack = 10500; // 105 BB total stack
+    tbl1.startHand();
+    // Force both to invest 5 BB each -> pot = 10 BB, Hero left = 5 BB, Villain shoves 100 BB more
+    const act0 = tbl1.actingSeat();
+    const heroSeat = 0;
+    const isPreflop3Bet = act0 === heroSeat;
+    if (isPreflop3Bet) {
+      // Preflop: Hero opens 5 BB, Villain 3-bets all-in 105 BB (effective 3-bet = 9 BB into 6 BB pot)
+      tbl1.applyAction("RAISE", 500);
+      tbl1.applyAction("RAISE", 10500);
+    } else {
+      // Flop: pot = 10 BB, Villain shoves 100 BB (effective bet = 5 BB into 10 BB pot)
+      tbl1.applyAction("RAISE", 500);
+      tbl1.applyAction("CALL", 0);
+      if (tbl1.actingSeat() === heroSeat) {
+        tbl1.applyAction("CHECK", 0);
+      }
+      tbl1.applyAction("BET", 10000);
+    }
+    const snap1 = Advisor.snapshot(tbl1, rt1, heroSeat);
+    const adv1 = Advisor.evaluate(snap1, 1000);
+    // Contestable pot = 15 BB, toCall = 5 BB -> reqEq = 5/20 = 25%
+    expect(adv1.requiredEquity).toBeCloseTo(0.25, 3);
+    if (isPreflop3Bet) {
+      // Effective 3-bet risks 9 BB into 6 BB pot -> MDF = 6/15 = 0.40, Alpha = 9/15 = 0.60
+      expect(adv1.mdf).toBeCloseTo(6 / 15, 3);
+      expect(adv1.alpha).toBeCloseTo(9 / 15, 3);
+    } else {
+      // Effective flop bet risks 5 BB into 10 BB pot -> MDF = 10/15, Alpha = 5/15
+      expect(adv1.mdf).toBeCloseTo(10 / 15, 3);
+      expect(adv1.alpha).toBeCloseTo(5 / 15, 3);
+    }
+    const callOpt = adv1.options.find((o) => o.type === "CALL")!;
+    expect(callOpt.evBb).toBeCloseTo(adv1.realizedEquity * 20 - 5, 2);
+
+    // 3. Hero deep-stacked shoving vs 20 BB short stack: riskBb capped at 20 BB
+    const tbl2 = new Table(gsHu, createRng(22));
+    const rt2 = new RangeTracker();
+    tbl2.addListener(rt2);
+    tbl2.seat(0).stack = 10000; // 100 BB
+    tbl2.seat(1).stack = 2000; // 20 BB
+    tbl2.startHand();
+    if (tbl2.actingSeat() === 1) {
+      tbl2.applyAction("CALL", 0); // SB limps to 1 BB
+    }
+    const snap2 = Advisor.snapshot(tbl2, rt2, 0);
+    const adv2 = Advisor.evaluate(snap2, 1000);
+    for (const opt of adv2.options) {
+      expect(opt.riskBb).toBeLessThanOrEqual(20.01);
+    }
+
+    // 4. Preflop BB facing 2.5 BB open (SB=0.5, BB=1.0, BTN=2.5 -> pot=4.0, toCall=1.5, facedBet=2.5)
+    const gs6 = createDefaultSettings({ numPlayers: 6, startingStackBb: 100 });
+    const tbl3 = new Table(gs6, createRng(33));
+    const rt3 = new RangeTracker();
+    tbl3.addListener(rt3);
+    tbl3.startHand();
+    // Fold around until we reach BTN or Hero BB; find Hero seat & force BTN open if needed
+    const bbIdx = tbl3.bbSeat();
+    const btnIdx = tbl3.buttonSeat();
+    while (tbl3.isHandInProgress() && tbl3.actingSeat() !== btnIdx) {
+      tbl3.applyAction("FOLD", 0);
+    }
+    tbl3.applyAction("RAISE", 250);
+    while (tbl3.isHandInProgress() && tbl3.actingSeat() !== bbIdx) {
+      tbl3.applyAction("FOLD", 0);
+    }
+    const snap3 = Advisor.snapshot(tbl3, rt3, bbIdx);
+    const adv3 = Advisor.evaluate(snap3, 1000);
+    expect(adv3.requiredEquity).toBeCloseTo(1.5 / 5.5, 3);
+    expect(adv3.mdf).toBeCloseTo(1.5 / 4.0, 3);
+    expect(adv3.alpha).toBeCloseTo(2.5 / 4.0, 3);
   });
 });

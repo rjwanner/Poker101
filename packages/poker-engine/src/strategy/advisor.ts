@@ -90,6 +90,46 @@ export const Advisor = {
         (opponents.length > 1 ? ` | ${opponents.length + 1}-way` : " | HU");
     }
 
+    const la = table.legalActionsFor(seatIdx);
+    const heroMaxCommit = hero.handCommitted + hero.stack;
+    let effectivePotChips = 0;
+    let maxOppStreetCapChips = 0;
+    for (const s of table.seats()) {
+      effectivePotChips += Math.min(s.handCommitted, heroMaxCommit);
+      if (s.index !== seatIdx && s.inHand()) {
+        const oppCap = s.streetBet + s.stack;
+        if (oppCap > maxOppStreetCapChips) {
+          maxOppStreetCapChips = oppCap;
+        }
+      }
+    }
+
+    let facedBetChips = 0;
+    if (la.canCall) {
+      const heroStreetMax = hero.streetBet + hero.stack;
+      const effCurrentBet = Math.min(la.currentBet, heroStreetMax);
+      const actions = table.handActions();
+      let lastAggAdded = 0;
+      let lastAggPriorBet = 0;
+      let foundAgg = false;
+      for (let i = actions.length - 1; i >= 0; i--) {
+        const a = actions[i];
+        if (a.street !== table.street()) break;
+        if (isAggressiveAction(a.type) && a.seat !== seatIdx) {
+          lastAggAdded = a.added;
+          lastAggPriorBet = Math.max(0, a.amountTo - a.added);
+          foundAgg = true;
+          break;
+        }
+      }
+      if (foundAgg) {
+        const effAggRisk = Math.max(0, effCurrentBet - lastAggPriorBet);
+        facedBetChips = Math.min(lastAggAdded, Math.max(la.callAmount, effAggRisk));
+      } else {
+        facedBetChips = la.callAmount;
+      }
+    }
+
     return {
       handNumber: table.handNumber(),
       street: table.street(),
@@ -106,7 +146,10 @@ export const Advisor = {
       boardLo: bm.lo,
       boardHi: bm.hi,
       potChips: table.totalPot(),
-      legal: table.legalActionsFor(seatIdx),
+      effectivePotChips,
+      facedBetChips,
+      maxOppStreetCapChips,
+      legal: la,
       effectiveRemainingStack: table.effectiveRemainingStack(seatIdx),
       bigBlind: table.bigBlind(),
       opponents,
@@ -117,7 +160,7 @@ export const Advisor = {
 
   evaluate(snap: DecisionSnapshot, iterations: number): Advice {
     const bb = snap.bigBlind;
-    const potBb = snap.potChips / bb;
+    const effPotBb = (snap.effectivePotChips ?? snap.potChips) / bb;
     const toCallBb = snap.legal.callAmount / bb;
     const la = snap.legal;
 
@@ -151,17 +194,20 @@ export const Advisor = {
     const rFactor = equityRealization(snap);
     const realizedEq = clamp(rawEq * rFactor, 0.0, 1.0);
 
-    const potBeforeBet = Math.max(0.01, potBb - toCallBb);
-    const reqEq = la.canCall ? EvMath.requiredEquity(toCallBb, potBb) : 0.0;
-    const mdf = la.canCall ? EvMath.mdf(potBeforeBet, toCallBb) : 1.0;
-    const alpha = la.canCall ? EvMath.alpha(potBeforeBet, toCallBb) : 0.0;
+    const facedBetBb = la.canCall
+      ? Math.min(effPotBb, (snap.facedBetChips ?? snap.legal.callAmount) / bb)
+      : 0.0;
+    const potBeforeBet = Math.max(0.01, effPotBb - facedBetBb);
+    const reqEq = la.canCall ? EvMath.requiredEquity(toCallBb, effPotBb) : 0.0;
+    const mdf = la.canCall ? EvMath.mdf(potBeforeBet, facedBetBb) : 1.0;
+    const alpha = la.canCall ? EvMath.alpha(potBeforeBet, facedBetBb) : 0.0;
     const effStackBb = snap.effectiveRemainingStack / bb;
-    const spr = EvMath.spr(effStackBb, Math.max(0.01, potBb));
+    const spr = EvMath.spr(effStackBb, Math.max(0.01, effPotBb));
     const streetsLeft =
       snap.street === "PREFLOP" ? 3 : STREET_INFO[snap.street].streetsLeft;
     const geoFrac = EvMath.geometricFraction(
       effStackBb,
-      Math.max(0.01, potBb),
+      Math.max(0.01, effPotBb),
       streetsLeft
     );
 
@@ -195,7 +241,7 @@ export const Advisor = {
         gtoFreq: 0.0,
         note: "Baseline (0.00 BB EV)",
       });
-      const evCall = EvMath.evCall(realizedEq, potBb, toCallBb);
+      const evCall = EvMath.evCall(realizedEq, effPotBb, toCallBb);
       options.push({
         type: "CALL",
         label: `Call ${toCallBb.toFixed(1)} BB`,
@@ -214,7 +260,7 @@ export const Advisor = {
         label: "Check",
         amountTo: la.streetBet,
         riskBb: 0.0,
-        evBb: realizedEq * potBb,
+        evBb: realizedEq * effPotBb,
         foldEquity: 0.0,
         eqVsCalled: realizedEq,
         bluffShareOpt: 0.0,
@@ -226,17 +272,22 @@ export const Advisor = {
     if (la.canRaise) {
       const sizes = candidateRaiseSizes(snap, geoFrac, bb);
       const fastIters = Math.max(800, Math.floor(iterations / 4));
+      const potBeforeRaiseBb = Math.max(0.01, effPotBb + toCallBb);
       for (const [target, code] of sizes) {
         const sizeTag = sizeLabel(snap, target, code);
-        const riskBb = (target - la.streetBet) / bb;
-        const callerAddsBb = Math.max(0.0, (target - la.currentBet) / bb);
+        const effTarget =
+          snap.maxOppStreetCapChips !== undefined
+            ? Math.min(target, snap.maxOppStreetCapChips)
+            : target;
+        const riskBb = Math.max(0.0, (effTarget - la.streetBet) / bb);
+        const callerAddsBb = Math.max(0.0, (effTarget - la.currentBet) / bb);
         const betSizeForRatio = Math.max(0.01, callerAddsBb);
         const bluffShareOpt = EvMath.bluffShare(
-          Math.max(0.01, potBb),
+          potBeforeRaiseBb,
           betSizeForRatio
         );
         const valToBluff = EvMath.valuePerBluff(
-          Math.max(0.01, potBb),
+          potBeforeRaiseBb,
           betSizeForRatio
         );
         const foldEq = estimateFoldEquity(snap, riskBb, callerAddsBb, texture);
@@ -251,13 +302,13 @@ export const Advisor = {
         const evBet = EvMath.evBet(
           foldEq,
           eqVsCalled,
-          potBb,
+          effPotBb,
           riskBb,
           callerAddsBb
         );
         const beFe = EvMath.breakEvenFoldEquity(
           eqVsCalled,
-          potBb,
+          effPotBb,
           riskBb,
           callerAddsBb
         );
@@ -386,7 +437,7 @@ export const Advisor = {
       position: snap.position,
       holeText,
       boardText,
-      potBb: snap.potChips / snap.bigBlind,
+      potBb: (snap.effectivePotChips ?? snap.potChips) / snap.bigBlind,
       toCallBb: snap.legal.callAmount / snap.bigBlind,
       equity: advice.equity,
       requiredEquity: advice.requiredEquity,

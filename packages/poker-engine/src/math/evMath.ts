@@ -103,12 +103,14 @@ export const EvMath = {
     unseen: number,
     cardsToCome: number
   ): number {
-    if (outs <= 0) {
+    if (outs <= 0 || unseen <= 0) {
       return 0;
     }
     let miss = 1;
     for (let i = 0; i < cardsToCome; i++) {
-      miss *= (unseen - outs - i) / (unseen - i);
+      const rem = unseen - i;
+      if (rem <= 0) break;
+      miss *= Math.max(0, rem - outs) / rem;
     }
     return 1 - miss;
   },

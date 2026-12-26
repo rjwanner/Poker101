@@ -12,7 +12,7 @@ interface CapacitorPluginCallMap {
       path: string;
       data: string;
       directory: string;
-      encoding: string;
+      encoding?: string;
     }) => Promise<{ uri?: string }>;
     getUri: (options: {
       path: string;
@@ -118,6 +118,77 @@ export async function saveOrShareFile(
   }
 
   browserBlobDownload(filename, content, mimeType);
+}
+
+export async function saveOrShareImage(
+  filename: string,
+  pngDataUrl: string
+): Promise<"shared" | "downloaded"> {
+  const cap = getCapacitor();
+  const fs = cap?.Plugins?.Filesystem;
+  const share = cap?.Plugins?.Share;
+
+  if (cap?.isNativePlatform?.() && fs && share) {
+    try {
+      const commaIdx = pngDataUrl.indexOf(",");
+      const base64 = commaIdx >= 0 ? pngDataUrl.slice(commaIdx + 1) : pngDataUrl;
+      await fs.writeFile({
+        path: filename,
+        data: base64,
+        directory: "CACHE",
+      });
+      const { uri } = await fs.getUri({
+        path: filename,
+        directory: "CACHE",
+      });
+      await share.share({
+        title: filename,
+        url: uri,
+        dialogTitle: "Share Hand History",
+      });
+      return "shared";
+    } catch {
+      // Fall through to web download/share fallback
+    }
+  }
+
+  if (typeof window !== "undefined") {
+    try {
+      const res = await fetch(pngDataUrl);
+      const blob = await res.blob();
+      const file = new File([blob], filename, { type: "image/png" });
+      if (
+        typeof navigator !== "undefined" &&
+        typeof navigator.canShare === "function" &&
+        navigator.canShare({ files: [file] }) &&
+        typeof navigator.share === "function"
+      ) {
+        await navigator.share({ files: [file], title: filename });
+        return "shared";
+      }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      return "downloaded";
+    } catch {
+      // Fallback anchor download using data URL
+    }
+  }
+
+  if (typeof document !== "undefined") {
+    const a = document.createElement("a");
+    a.href = pngDataUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  }
+  return "downloaded";
 }
 
 export function triggerHaptic(
