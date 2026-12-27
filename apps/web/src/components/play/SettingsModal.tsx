@@ -8,6 +8,7 @@ import {
   type GameSettings,
 } from "@holdem/poker-engine";
 import { useEffect, useState } from "react";
+import { DevResetControl } from "../DevResetControl";
 import { usePreferences } from "../PreferencesProvider";
 
 interface SettingsModalProps {
@@ -326,6 +327,10 @@ export function SettingsModal({
               );
             })}
           </div>
+        </div>
+
+        <div className="mt-4">
+          <DevResetControl />
         </div>
 
         <div className="mt-5 flex items-center justify-end gap-2 border-t border-[var(--border)] pt-3">

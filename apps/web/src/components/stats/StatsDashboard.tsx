@@ -9,6 +9,7 @@ import {
 } from "@holdem/poker-engine";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { DevResetControl } from "../DevResetControl";
 import {
   clearSessionData,
   exportBackupJson,
@@ -1208,6 +1209,10 @@ export function StatsDashboard() {
             </button>
           </div>
         </div>
+      </section>
+
+      <section aria-label="Developer testing tools">
+        <DevResetControl />
       </section>
     </div>
   );

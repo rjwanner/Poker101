@@ -459,6 +459,105 @@ export async function clearSessionData(): Promise<void> {
   });
 }
 
+const KNOWN_LOCAL_STORAGE_KEYS = [
+  "holdemlab.training_profile.v1",
+  "holdemlab.lessonProgress.v1",
+  "holdemweb.fourColorDeck",
+  "holdemlab.supabase.session.v1",
+] as const;
+
+export async function factoryResetApp(): Promise<void> {
+  memHands = [];
+  memDecisions = [];
+  memRanges = [];
+  memSettings = null;
+
+  if (hasIndexedDb()) {
+    try {
+      const db = await openDb();
+      const targetStores = [
+        STORE_HANDS,
+        STORE_DECISIONS,
+        STORE_META,
+        STORE_RANGES,
+      ].filter((name) => db.objectStoreNames.contains(name));
+      if (targetStores.length > 0) {
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction(targetStores, "readwrite");
+          for (const storeName of targetStores) {
+            tx.objectStore(storeName).clear();
+          }
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+          tx.onabort = () => {
+            db.close();
+            reject(tx.error ?? new Error("Factory reset transaction aborted"));
+          };
+          tx.onerror = () => {
+            db.close();
+            reject(tx.error ?? new Error("Failed to clear IndexedDB stores"));
+          };
+        });
+      } else {
+        db.close();
+      }
+    } catch {
+      // Proceed to deleteDatabase and storage cleanup even if openDb failed.
+    }
+
+    try {
+      await new Promise<void>((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timer);
+          resolve();
+        };
+        const timer = window.setTimeout(finish, 1500);
+        try {
+          const req = window.indexedDB.deleteDatabase(DB_NAME);
+          req.onsuccess = finish;
+          req.onerror = finish;
+          req.onblocked = finish;
+        } catch {
+          finish();
+        }
+      });
+    } catch {
+      // Continue clearing web storage.
+    }
+  }
+
+  if (typeof window !== "undefined") {
+    try {
+      for (const key of KNOWN_LOCAL_STORAGE_KEYS) {
+        window.localStorage.removeItem(key);
+      }
+      const snapshotKeys: string[] = [];
+      for (let i = 0; i < window.localStorage.length; i++) {
+        const key = window.localStorage.key(i);
+        if (key) snapshotKeys.push(key);
+      }
+      for (const key of snapshotKeys) {
+        if (key.startsWith("holdemlab.") || key.startsWith("holdemweb.")) {
+          window.localStorage.removeItem(key);
+        }
+      }
+    } catch {
+      // Ignore storage access errors (private browsing / restricted webview).
+    }
+
+    try {
+      window.sessionStorage.clear();
+    } catch {
+      // Ignore sessionStorage errors.
+    }
+  }
+}
+
 export async function saveGameSettings(settings: GameSettings): Promise<void> {
   memSettings = { ...settings, profiles: settings.profiles.slice() };
   if (!hasIndexedDb()) return;
